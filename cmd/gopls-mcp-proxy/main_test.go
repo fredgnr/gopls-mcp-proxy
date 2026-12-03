@@ -129,6 +129,31 @@ func TestRefreshModeOptions(t *testing.T) {
 	}
 }
 
+func TestProjectRoutingOptions(t *testing.T) {
+	for _, tc := range []struct {
+		args []string
+		want bool
+	}{
+		{nil, false},
+		{[]string{"--project-routing"}, true},
+		{[]string{"--project-routing=false"}, false},
+		{[]string{"--project-routing", "--refresh-mode=per-call"}, true},
+		{[]string{"--project-routing", "--refresh-mode=per-call", "--backend-lifecycle=on-demand"}, true},
+		{[]string{"--project-routing", "--", "./backend", "mcp"}, true},
+	} {
+		o, err := parseOptions(tc.args, io.Discard)
+		if err != nil || o.projectRouting != tc.want {
+			t.Fatalf("parse %q: enabled=%v, err=%v", tc.args, o.projectRouting, err)
+		}
+		if o.cfg.Projects != nil {
+			t.Fatal("option parsing opened a runtime project")
+		}
+	}
+	if _, err := parseOptions([]string{"--project-routing=invalid"}, io.Discard); err == nil {
+		t.Fatal("accepted invalid project-routing boolean")
+	}
+}
+
 func TestBackendLifecycleOptions(t *testing.T) {
 	for _, tc := range []struct {
 		args []string

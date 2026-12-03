@@ -37,12 +37,18 @@ type Config struct {
 	BackendLifecycle                                                                  string
 	BackendIdleTimeout                                                                time.Duration
 	Logger                                                                            *slog.Logger
+	Projects                                                                          *ProjectConfig
 }
 
 func DefaultConfig() Config {
 	return Config{Debounce: 500 * time.Millisecond, MaxDebounce: 2 * time.Second, PollInterval: 2 * time.Second, DrainTimeout: 5 * time.Second, StartupTimeout: 45 * time.Second, RequestTimeout: 110 * time.Second, RefreshTimeout: 60 * time.Second, CleanupTimeout: 6 * time.Second, RetryMin: time.Second, RetryMax: 30 * time.Second, QueueLimit: 64, QueueBytes: 64 << 20, MaxFrameBytes: 16 << 20, MaxConcurrent: 8, RefreshMode: RefreshOnChange, BackendLifecycle: BackendResident, BackendIdleTimeout: 10 * time.Second, Logger: slog.Default()}
 }
 func (c Config) Validate() error {
+	if c.Projects != nil {
+		if err := c.Projects.validate(); err != nil {
+			return err
+		}
+	}
 	if c.RefreshMode != RefreshOnChange && c.RefreshMode != RefreshPerCall {
 		return fmt.Errorf("invalid refresh mode %q: use on-change or per-call", c.RefreshMode)
 	}
@@ -142,6 +148,10 @@ type queued struct {
 	// A per-call tool request may use only the process started for this exact
 	// queue item. A cancelled item cannot donate its fresh process to its successor.
 	freshBoot uint64
+	// Empty selects the original startup project. The selection belongs to this
+	// request, never to whichever project happened to execute the previous call.
+	projectDir string
+	project    *preparedProject
 }
 type resultFrame struct {
 	msgs  []wire.Message
@@ -162,6 +172,9 @@ type reverseRecord struct {
 }
 
 type relay struct {
+	projectDir                                    string
+	watchSequence                                 uint64
+	watchCancel                                   context.CancelFunc
 	wakeAt, idleSince, toolWrittenAt, stopAt      time.Time
 	abandonedAt                                   time.Time
 	retiringCall                                  uint64
@@ -244,9 +257,7 @@ func Run(parent context.Context, cfg Config, tracker Tracker, factory *backend.F
 	}()
 	go r.read(input, 0)
 	go r.write(output, r.front, 0)
-	if !cfg.DisableWatcher {
-		go tracker.Watch(ctx, func(reason string) { r.emit(reason) })
-	}
+	r.startWatcher()
 	poll := time.NewTicker(cfg.PollInterval)
 	defer poll.Stop()
 	tick := time.NewTicker(10 * time.Millisecond)
@@ -299,12 +310,8 @@ func Run(parent context.Context, cfg Config, tracker Tracker, factory *backend.F
 				}
 			case writeDone:
 				r.written(e)
-			case string:
-				r.lastEvent = time.Now()
-				r.poll = true
-				if r.proc != nil && tracker.Epoch() != r.snapshot.Epoch {
-					r.invalidate(e)
-				}
+			case watchEvent:
+				r.watched(e)
 			case scanDone:
 				r.scanned(e)
 			case startDone:
@@ -473,9 +480,10 @@ func (r *relay) scan(purpose string) {
 	}
 	ctx, c := context.WithDeadline(r.ctx, deadline)
 	r.scanCancel = c
+	tracker := r.tracker
 	go func() {
 		defer c()
-		snap, err := r.tracker.Scan(ctx)
+		snap, err := tracker.Scan(ctx)
 		r.emit(scanDone{token: token, purpose: purpose, snap: snap, err: err, results: frames, dispatch: head, batches: groups})
 	}()
 }
@@ -502,6 +510,9 @@ func (r *relay) advance() {
 		return
 	}
 	if r.phase == "recovering" || r.phase == "starting" || r.phase == "stopping" {
+		return
+	}
+	if (r.phase == "idle" || r.phase == "restarting") && r.advanceProject() {
 		return
 	}
 	if r.phase == "idle" && len(r.queue) > 0 {
@@ -539,6 +550,9 @@ func (r *relay) advance() {
 		return
 	}
 	if r.advanceLifecycle() {
+		return
+	}
+	if r.advanceProject() {
 		return
 	}
 	if r.cfg.RefreshMode == RefreshPerCall && len(r.queue) > 0 && r.queue[0].isToolCall() && r.queue[0].freshBoot != r.proc.ID {
@@ -602,6 +616,12 @@ func (r *relay) scanned(e scanDone) {
 		if r.phase != "idle" && r.phase != "restarting" {
 			return
 		}
+		if r.cfg.Projects != nil && len(r.queue) > 0 && r.queue[0].isToolCall() && r.queue[0].projectDir != r.projectDir {
+			// Cancellation or a new queue head may select another project
+			// while this scan is running. Let advanceProject install its
+			// tracker before reserving a boot for that request.
+			return
+		}
 		if r.onDemand() && !r.hasDemand() {
 			r.enterDormant()
 			return
@@ -633,10 +653,11 @@ func (r *relay) scanned(e scanDone) {
 		}
 		ctx, c := context.WithDeadline(r.ctx, deadline)
 		r.startCancel = c
+		factory := r.factory
 		go func() {
 			defer close(finished)
 			defer c()
-			p, err := r.factory.Start(ctx)
+			p, err := factory.Start(ctx)
 			select {
 			case r.startResult <- startDone{p, e.snap, err}:
 			case <-r.ctx.Done():

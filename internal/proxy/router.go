@@ -33,7 +33,7 @@ func (r *relay) fromFront(raw []byte) {
 			}
 		}
 	}
-	if r.cfg.RefreshMode == RefreshPerCall && r.rejectPerCallBatch(f) {
+	if (r.cfg.RefreshMode == RefreshPerCall || r.cfg.Projects != nil) && r.rejectPerCallBatch(f) {
 		return
 	}
 	q := &queued{batch: f.Batch, bytes: len(raw), deadline: time.Now().Add(r.cfg.RequestTimeout)}
@@ -45,6 +45,11 @@ func (r *relay) fromFront(raw []byte) {
 		}
 		if id, ok := protocol.CancellationID(m); ok {
 			r.cancelRequest(m, id)
+			continue
+		}
+		if r.cfg.Projects != nil && r.projectDir != "" && m.Kind == wire.Notification && m.Method == "notifications/roots/list_changed" {
+			// An explicit project keeps its own roots for this backend lifetime.
+			// The client's roots become authoritative again on a default call.
 			continue
 		}
 		if m.Method == "notifications/progress" {
@@ -130,6 +135,18 @@ func (r *relay) fromFront(raw []byte) {
 	}
 	if len(q.msgs) == 0 {
 		return
+	}
+	if r.cfg.Projects != nil && q.isToolCall() {
+		// Tool batches were rejected above, so this selection cannot be shared
+		// by unrelated members. Check IDs before reporting argument errors.
+		m, dir, err := projectCall(q.msgs[0])
+		if err != nil {
+			r.finish(q.records[0], r.projectError(q.records[0], "invalid_project_dir", err), false)
+			return
+		}
+		q.projectDir = dir
+		q.msgs[0], q.records[0].msg = m, m
+		q.bytes = len(m.Raw)
 	}
 	if len(q.records) > r.cfg.MaxConcurrent {
 		if len(q.msgs) > len(q.records) {
@@ -276,6 +293,9 @@ func (r *relay) canDispatch(q *queued) bool {
 	if r.retirementPending() {
 		return false
 	}
+	if r.cfg.Projects != nil && q.isToolCall() && q.projectDir != r.projectDir {
+		return false
+	}
 	if r.cfg.RefreshMode == RefreshPerCall {
 		if q.isToolCall() && (q.freshBoot != r.proc.ID || !r.callBoundaryIdle()) {
 			return false
@@ -373,8 +393,14 @@ func (r *relay) fromBack(raw []byte) {
 	var results []wire.Message
 	var reverseOut [][]byte
 	revGroup := &reverseGroup{batch: f.Batch}
+	reverseIDs := make(map[string]bool)
 	for _, m := range f.Messages {
 		if m.Kind == wire.Request {
+			if reverseIDs[m.ID.Key] {
+				r.fatal = errors.New("duplicate backend reverse request ID")
+				return
+			}
+			reverseIDs[m.ID.Key] = true
 			revGroup.remaining++
 		}
 	}
@@ -441,6 +467,17 @@ func (r *relay) fromBack(raw []byte) {
 				rev.mappedProgress = wire.StringID(fmt.Sprintf("__proxy/serverprogress/%d/%d", r.proc.ID, r.sequence))
 			}
 			r.reverse[id.Key] = rev
+			if r.cfg.Projects != nil && r.projectDir != "" && m.Method == "roots/list" {
+				// Use the normal reverse grouping/accounting even when a batch
+				// mixes local roots with client-owned sampling or elicitation.
+				response, err := wire.ParseMessage(projectRoots(id, r.projectDir))
+				if err != nil {
+					r.fatal = err
+					return
+				}
+				r.frontResponse(response)
+				continue
+			}
 			b, err := wire.Replace(m.Raw, id.Raw, "id")
 			if err != nil {
 				r.fatal = err
@@ -620,7 +657,20 @@ func (r *relay) deliverBatch(g *batchGroup, fresh bool) {
 			} else {
 				m, err := wire.ParseMessage(g.responses[i])
 				if err == nil {
-					r.recovery.ObserveResponse(rec.msg, m)
+					// Recovery compares the untouched native catalogue. Only the
+					// final frontend copy advertises the proxy-owned argument.
+					if r.cfg.Projects != nil && rec.msg.Method == "tools/list" {
+						g.responses[i], err = projectTools(m.Raw)
+						if err == nil && len(g.responses[i]) > r.cfg.MaxFrameBytes {
+							err = wire.ErrFrameTooLarge
+						}
+						if err != nil {
+							g.responses[i] = r.projectError(rec, "project_schema_unsupported", err)
+						}
+					}
+					if err == nil {
+						r.recovery.ObserveResponse(rec.msg, m)
+					}
 					if r.onDemand() && rec.msg.Method == "tools/call" {
 						toolBoot = rec.boot
 						r.retiringCall = rec.boot
@@ -722,10 +772,14 @@ func (r *relay) rejectPerCallBatch(f wire.Frame) bool {
 	if !hasCall {
 		return false
 	}
+	reason := "per_call_batch_unsupported"
+	if r.cfg.Projects != nil {
+		reason = "project_call_batch_unsupported"
+	}
 	ids := make(map[string]bool)
 	for _, m := range f.Messages {
 		if m.Kind != wire.Request {
-			r.fatal = errors.New("per_call_batch_unsupported: tools/call must be sent as an individual request")
+			r.fatal = errors.New(reason + ": tools/call must be sent as an individual request")
 			return true
 		}
 		if ids[m.ID.Key] {
@@ -748,7 +802,7 @@ func (r *relay) rejectPerCallBatch(f wire.Frame) bool {
 	}
 	responses := make([][]byte, 0, len(f.Messages))
 	for _, m := range f.Messages {
-		responses = append(responses, protocol.ErrorResponse(m.ID, "per_call_batch_unsupported", 0, false, false))
+		responses = append(responses, protocol.ErrorResponse(m.ID, reason, 0, false, false))
 	}
 	r.sendFront(joinFrame(responses, true))
 	return true

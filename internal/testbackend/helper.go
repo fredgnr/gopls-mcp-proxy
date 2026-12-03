@@ -142,6 +142,9 @@ func Run(in io.Reader, out io.Writer, cfg Config) error {
 				}
 				_ = json.Unmarshal(msg.Params, &params)
 				response = result(msg.ID, map[string]any{"protocolVersion": params.ProtocolVersion, "serverInfo": map[string]string{"name": "raw-snapshot-fixture", "version": "1"}, "capabilities": map[string]any{"tools": map[string]bool{"listChanged": true}, "resources": map[string]bool{"subscribe": true, "listChanged": true}, "logging": map[string]any{}}, "instructions": "Fixture reads inputs only at boot."})
+				if slices.Contains(cfg.Args, "--project-routing-fixture") {
+					response = []byte(strings.Replace(string(response), `"tools":{"listChanged":true}`, `"tools":{"listChanged":false}`, 1))
+				}
 			case "server/discover":
 				var params struct {
 					ErrorCode int `json:"fixtureErrorCode"`
@@ -304,6 +307,9 @@ func Run(in io.Reader, out io.Writer, cfg Config) error {
 				continue
 			case "tools/list":
 				response = []byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"future_tool","inputSchema":{"oneOf":[{"type":"null"},{"type":"array"}]},"annotations":{"opaque":true},"x-future":{"n":900719925474099312345}}],"_meta":{"opaque":null}}}`, msg.ID))
+				if slices.Contains(cfg.Args, "--project-routing-fixture") {
+					response = []byte(strings.Replace(string(response), `"inputSchema":{"oneOf":[{"type":"null"},{"type":"array"}]}`, `"inputSchema":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false}`, 1))
+				}
 				if slices.Contains(cfg.Args, "--lifecycle-directory") && snap.Inputs["main.go"] != nil && *snap.Inputs["main.go"] == "B" {
 					response = []byte(strings.Replace(string(response), `"name":"future_tool"`, `"name":"changed_tool"`, 1))
 				}

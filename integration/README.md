@@ -54,6 +54,20 @@ GOPLS_INTEGRATION=1 GOPLS_BIN=/absolute/path/to/gopls \
 
 ## 证据边界
 
+### 按调用选择项目
+
+`project_routing_test.go` 的 `TestRawProjectRouting*` 使用两个独立目录，以及只在启动时按相对路径读取输入的 fixture。覆盖三种生命周期下 A→B→A、参数剥离、可选 schema、原生目录恢复比对、显式 roots、同项目复用、取消排队切换、非法目录和 batch 未派发、资源订阅阻塞，以及 watcher/轮询下目标项目的增删改和重命名。其新增 fixture flag 仅改变测试工具的 schema 和 listChanged 能力，不改变生产后端。
+
+`project_routing_real_gopls_test.go` 的 `TestRealGoplsProjectRouting*` 用真实 gopls 验证多个独立 Go module、客户端 roots 与目标目录不同、同名符号的项目归属、诊断、文件变化、构建环境以及 `go.work`。这些测试同时在现有 `^TestRaw` / `^TestRealGopls` CI 范围中。
+
+```sh
+go test -race ./integration -run '^TestRawProjectRouting' -count=1
+GOPLS_INTEGRATION=1 GOPLS_BIN=/absolute/path/to/gopls \
+  go test ./integration -run '^TestRealGoplsProjectRouting' -count=1
+```
+
+### 原有互通范围
+
 真实 gopls 可自刷新，所以其结果只作为互通证据；独立刷新因果来自无自刷新夹具。
 真实互通用例不声称比较了所有原生方法，只完整比较稳定 `tools/list`，并执行
 `go_file_context` / `go_search`。专用 CI 必须启用 `GOPLS_INTEGRATION=1`，缺少
