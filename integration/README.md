@@ -58,6 +58,8 @@ GOPLS_INTEGRATION=1 GOPLS_BIN=/absolute/path/to/gopls \
 
 `project_routing_test.go` 的 `TestRawProjectRouting*` 使用两个独立目录，以及只在启动时按相对路径读取输入的 fixture。覆盖三种生命周期下 A→B→A、参数剥离、可选 schema、原生目录恢复比对、显式 roots、同项目复用、取消排队切换、非法目录和 batch 未派发、资源订阅阻塞，以及 watcher/轮询下目标项目的增删改和重命名。其新增 fixture flag 仅改变测试工具的 schema 和 listChanged 能力，不改变生产后端。
 
+`TestRawProjectRoutingCancelledModernSubscription` 验证现代长订阅存续时阻止切换，取消后先完成同项目往返，再成功切回默认项目；同时检查旧进程退出、被拒请求未派发及无工具重放。组件测试另行验证取消消息尚未写完时仍等待，以及其他活动订阅继续阻止切换。
+
 `project_routing_real_gopls_test.go` 的 `TestRealGoplsProjectRouting*` 用真实 gopls 验证多个独立 Go module、客户端 roots 与目标目录不同、同名符号的项目归属、诊断、文件变化、构建环境以及 `go.work`。这些测试同时在现有 `^TestRaw` / `^TestRealGopls` CI 范围中。
 
 ```sh
