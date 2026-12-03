@@ -12,6 +12,7 @@ def main():
     if kind == "unit":
         paths = sorted((root / "internal/proxy").glob("*lifecycle*_test.go")) + sorted((root / "internal/proxy").glob("*suspend*_test.go"))
         paths += sorted((root / "internal/proxy").glob("*on_demand*_test.go"))
+        paths += [root / "internal/backend/ownership_test.go"]
         prefix = "Test"
     elif kind == "raw":
         paths = [root / "integration/on_demand_test.go", root / "integration/lifecycle_observer_test.go", root / "integration/on_demand_real_gopls_test.go"]

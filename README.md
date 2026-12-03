@@ -86,6 +86,8 @@ gopls-mcp-proxy -- /absolute/path/to/gopls mcp
 
 帮助、版本、代理日志和后端 stderr 均写入 stderr；stdout 只输出 MCP 帧。客户端 EOF、SIGINT 和 SIGTERM 会触发后端清理。
 
+受控退出会等待启动工作结束，并检查 Factory 持有的最后一个后端，包括尚未交给转发主循环的进程。启动取消或超时中的清理失败会使代理以非零状态退出；`on-demand` 不会忽略该失败并进入休眠。外层宿主只有在确认代理正常退出、状态为 0 且自身管理范围已退出后，才能把它作为本代理主后端清理完成的证据。强杀、崩溃、非零退出和独立 session 的派生进程需要额外的退出证据，详见[启动清理契约](docs/changes/startup-cleanup-ownership.md)。
+
 ### Codex 配置
 
 没有 `args` 的 MCP 条目可以使用默认入口：

@@ -357,18 +357,24 @@ func TestBeforeStartChecksEachAttemptAfterCleanup(t *testing.T) {
 }
 
 func TestBeforeStartHonorsCancellation(t *testing.T) {
+	type contextKey struct{}
 	for _, returnContextError := range []bool{false, true} {
 		t.Run(fmt.Sprintf("return-error-%t", returnContextError), func(t *testing.T) {
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithTimeout(context.WithValue(context.Background(), contextKey{}, "spawn"), time.Minute)
 			defer cancel()
 			cfg := helperConfig(t, "echo")
 			calls := 0
 			cfg.BeforeStart = func(received context.Context, _ string) error {
 				calls++
-				if received != ctx {
-					t.Fatal("guard did not receive spawn context")
+				deadline, ok := received.Deadline()
+				want, _ := ctx.Deadline()
+				if !ok || !deadline.Equal(want) || received.Value(contextKey{}) != "spawn" {
+					t.Fatal("guard lost caller deadline or context values")
 				}
 				cancel()
+				if !errors.Is(received.Err(), context.Canceled) {
+					t.Fatal("guard did not observe caller cancellation")
+				}
 				if returnContextError {
 					return received.Err()
 				}
