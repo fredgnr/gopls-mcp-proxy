@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -54,6 +55,7 @@ type options struct {
 	argv                         []string
 	watchRoots, include, exclude paths
 	goDiscovery                  bool
+	projectRouting               bool
 	shutdown                     time.Duration
 	version, help                bool
 }
@@ -90,6 +92,7 @@ func parseOptions(args []string, stderr io.Writer) (options, error) {
 	flags.Var(&o.watchRoots, "watch-root", "additional input directory or file (repeatable; relative to cwd)")
 	flags.Var(&o.include, "include", "include root-relative glob (repeatable; supports **)")
 	flags.Var(&o.exclude, "exclude", "exclude root-relative glob (repeatable; exclusion wins)")
+	flags.BoolVar(&o.projectRouting, "project-routing", false, "add optional project_dir to tools; switch backend cwd and monitoring per call (absolute local directories)")
 	flags.StringVar(&o.cfg.RefreshMode, "refresh-mode", o.cfg.RefreshMode, "backend refresh policy: on-change or per-call (fresh backend for each tools/call)")
 	flags.StringVar(&o.cfg.BackendLifecycle, "backend-lifecycle", o.cfg.BackendLifecycle, "backend residency: resident or on-demand (requires per-call)")
 	flags.DurationVar(&o.cfg.BackendIdleTimeout, "backend-idle-timeout", o.cfg.BackendIdleTimeout, "on-demand idle grace after initialization or ordinary requests; completed tools release immediately when safe")
@@ -185,7 +188,8 @@ func runConfigured(ctx context.Context, o options) error {
 		}
 		o.program, o.argv, selectionSource = spec.Locator, spec.Args, spec.SelectionSource
 	}
-	factory, err := backend.NewFactory(backend.Config{Executable: o.program, Args: o.argv, Workspace: cwd, Env: env, ShutdownTimeout: o.shutdown, CleanupTimeout: o.cfg.CleanupTimeout, Logger: logger, BeforeStart: self.Check})
+	backendCfg := backend.Config{Executable: o.program, Args: o.argv, Workspace: cwd, Env: env, ShutdownTimeout: o.shutdown, CleanupTimeout: o.cfg.CleanupTimeout, Logger: logger, BeforeStart: self.Check}
+	factory, err := backend.NewFactory(backendCfg)
 	if err != nil {
 		return err
 	}
@@ -200,7 +204,37 @@ func runConfigured(ctx context.Context, o options) error {
 	if err != nil {
 		return err
 	}
-	logger.Info("proxy starting", "version", buildinfo.Version, "commit", buildinfo.Commit, "mode", o.mode, "refresh_mode", o.cfg.RefreshMode, "backend_lifecycle", o.cfg.BackendLifecycle, "backend_idle_timeout", o.cfg.BackendIdleTimeout, "selection_source", selectionSource, "backend", factory.Locator(), "cwd", cwd)
+	if o.projectRouting {
+		// Resolve the executable once in the original startup environment. A
+		// selected project's PATH entries must never select a different binary.
+		backendCfg.Executable = factory.Locator()
+		// Extra roots keep their existing startup-cwd meaning across projects.
+		trackerCfg.WatchRoots = slices.Clone(trackerCfg.WatchRoots)
+		for i, root := range trackerCfg.WatchRoots {
+			if !filepath.IsAbs(root) {
+				trackerCfg.WatchRoots[i] = filepath.Join(cwd, root)
+			}
+		}
+		o.cfg.Projects = &proxy.ProjectConfig{
+			DefaultDir: cwd,
+			Open: func(dir string) (proxy.Tracker, *backend.Factory, error) {
+				inputs := trackerCfg
+				inputs.Workspace = dir
+				selectedTracker, err := workspace.New(inputs, logger)
+				if err != nil {
+					return nil, nil, err
+				}
+				launch := backendCfg
+				launch.Workspace = dir
+				selectedFactory, err := backend.NewFactory(launch)
+				if err != nil {
+					return nil, nil, err
+				}
+				return selectedTracker, selectedFactory, nil
+			},
+		}
+	}
+	logger.Info("proxy starting", "version", buildinfo.Version, "commit", buildinfo.Commit, "mode", o.mode, "refresh_mode", o.cfg.RefreshMode, "backend_lifecycle", o.cfg.BackendLifecycle, "backend_idle_timeout", o.cfg.BackendIdleTimeout, "project_routing", o.projectRouting, "selection_source", selectionSource, "backend", factory.Locator(), "cwd", cwd)
 	return proxy.Run(ctx, o.cfg, tracker, factory, os.Stdin, os.Stdout)
 }
 

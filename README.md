@@ -2,7 +2,7 @@
 
 给 MCP stdio 后端增加由代理负责的输入刷新。代理监测工作目录中的文件内容，输入变化后回收旧进程、启动新进程，并在协议状态可以安全恢复时保持客户端连接。
 
-默认用法是包装 `gopls mcp`，也可以包装其他 MCP stdio 程序。代理不维护 gopls 工具清单，不调用 reload 工具，不依赖 gopls 自己发现文件变化。方法名、工具参数、schema、结果和上游错误通过原始 JSON 转发；只有协议关联字段在需要隔离请求时改写。
+默认用法是包装 `gopls mcp`，也可以包装其他 MCP stdio 程序。代理不维护 gopls 工具清单，不调用 reload 工具，不依赖 gopls 自己发现文件变化。默认模式中，方法名、工具参数、schema、结果和上游错误通过原始 JSON 转发；只有协议关联字段在需要隔离请求时改写。可选的 `--project-routing` 扩展为原生工具增加 `project_dir`，支持在同一 MCP 连接中选择其他本机项目。
 
 本轮范围是 **macOS / Linux、stdio、一个客户端、一个活跃后端**。监测多个目录不会启动多个后端。协议转发与跨进程恢复的范围分别说明在下文；当前提交的运行证据见[验证说明](docs/validation.md)，完整目标与验收编号见[改造方案](docs/changes/proxy-refresh-protocol/README.md)。
 
@@ -110,6 +110,46 @@ tool_timeout_sec = 120
 ```
 
 这份扩展配置明确增加了 cwd、输入范围和超时，不属于“只改 command”的配置验收。代理自己的版本仅用于诊断和打包，不会替换原生 `serverInfo` 或 `clientInfo`。
+
+### 从当前会话分析其他项目
+
+在代理参数中启用 `--project-routing`，重新建立 MCP 连接后，每个原生工具的输入 schema 都会多出可选的 `project_dir` 字符串：
+
+```toml
+[mcp_servers.gopls]
+command = "/Users/you/go/bin/gopls-mcp-proxy"
+args = ["--project-routing"]
+```
+
+例如，当前会话位于 `service-a`，仍可以用原有 `go_search` 搜索 `service-b`：
+
+```json
+{
+  "name": "go_search",
+  "arguments": {
+    "project_dir": "/Users/you/projects/service-b",
+    "query": "CreateOrder"
+  }
+}
+```
+
+`project_dir` 是 MCP 工具参数，由代理消费，发送给 gopls 前会移除。工具名称和其他参数保持原生含义，不需要额外的项目类型字段。文件类工具仍按原生约定传入文件路径，建议使用目标项目文件的绝对路径。
+
+| 调用方式 | 分析项目 |
+|---|---|
+| 省略 `project_dir` | 代理最初启动的工作目录，即宿主设置的 `cwd` 或继承目录 |
+| 指定 `project_dir` | 以该目录启动 gopls，并把代理监测范围切到该目录 |
+| 在 B 调用之后省略参数 | 回到初始项目 A，不继承上一条调用的选择 |
+
+目录必须是 **MCP 代理进程所在机器上已存在的绝对目录**；支持空格、中文、符号链接、模块子目录和 `go.work` 根，不要求该层直接包含 `go.mod`。相对路径、空字符串、`null`、文件路径和不存在的目录会收到 `invalid_project_dir`，请求不派发。原有监测器对整个 home / 文件系统根目录的拒绝仍然生效。路径中的 `~` 不作 shell 展开，远端仓库 URL 也不是目录。
+
+同一连接只保留一个活动后端。切换项目时先等待已派发请求及其关联交互完成，确认旧进程已回收，再切换 tracker、启动目录和后端。显式选择项目时，后端的 `roots/list` 由代理返回所选目录；默认项目仍使用真实客户端的 roots。普通 `tools/list`、`ping` 等请求在当前后端上执行，不单独改变项目。
+
+三种已有模式都可使用：默认 `on-change + resident` 在同一项目选择且输入不变时复用后端；`per-call + resident` 每次工具调用重建；`per-call + on-demand` 完成后按已有条件释放。默认选择与显式选择即使指向同一目录，也会重建以切换 roots 来源。已有 `--refresh-mode`、`--backend-lifecycle` 参数与 `--project-routing` 一起写入 `args` 即可。跨项目调用按队列顺序执行，不会启动多个项目进程池。启用此扩展后，含 `tools/call` 的 JSON-RPC batch 返回 `project_call_batch_unsupported`；请逐条发送工具请求。
+
+`--include` / `--exclude` 应用于当前项目和额外监测根。`--watch-root` 的相对路径仍相对**最初启动目录**解析，切项目不会把它改成另一个额外目录。`--go-discovery` 在选中目录重新发现 Go 输入。Go 环境保持原样，包括 `GOWORK`、`GOFLAGS`、`GOOS`、`GOARCH`；有效模块范围仍遵循 Go 的工作区与构建规则。例如显式 `GOWORK=/path/to/a/go.work` 仍会影响在 B 启动的 gopls。希望各项目自行发现 `go.work` 时，请不要在宿主环境中固定其他项目的 `GOWORK`。
+
+活动资源订阅、未完成目录分页、任务或其他无法迁移的协议状态会阻止跨项目切换，返回 `project_switch_blocked`，原后端保持可用。完成或解除这些状态后再调用；不透明状态无法解除时需要重新建立连接。工具 schema 若已占用 `project_dir`，或使用当前扩展不能安全改写的组合约束，`tools/list` 返回 `project_schema_unsupported`，不会覆盖原生字段。扩展关闭时保留原有透明转发行为。
 
 ### 每次工具调用前重建 gopls
 
@@ -242,6 +282,7 @@ gopls-mcp-proxy \
 
 | 参数 | 默认值 | 含义 |
 |---|---|---|
+| `--project-routing` | `false` | 为工具增加可选 `project_dir`，按调用选择后端 cwd、监测范围和显式项目 roots |
 | `--refresh-mode` | `on-change` | `on-change` 按输入变化刷新；`per-call` 为每个独立 `tools/call` 启动新后端 |
 | `--backend-lifecycle` | `resident` | `resident` 保留后端；`on-demand` 安全完成后释放，首版要求 `per-call` |
 | `--backend-idle-timeout` | `10s` | on-demand 普通交互后的空闲期限，必须大于零；工具完成释放不等待此期限 |

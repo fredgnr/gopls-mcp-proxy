@@ -15,13 +15,13 @@ flowchart TD
 
 | 模块 | 职责 | 不承担的职责 |
 |---|---|---|
-| `cmd/gopls-mcp-proxy` | 参数边界、cwd/env、信号、stdio 入口 | 解析后端参数或改变 MCP roots |
+| `cmd/gopls-mcp-proxy` | 参数边界、cwd/env、信号、stdio 入口、可选项目 opener | 解析后端业务参数 |
 | `internal/launcher` | 默认 gopls 定位、启动与当前自身身份、候选检查 | 工具业务、项目发现、协议解析 |
 | `internal/backend` | 定位程序、原始管道、boot ID、映像摘要、进程组与 Wait | MCP 初始化、工具发现、业务重试 |
 | `internal/wire` | 换行帧、原始 JSON、typed ID、精确字段改写 | 工具 schema 或参数解释 |
 | `internal/protocol` | 各修订的关联字段、batch、取消、MRTR/订阅形状、代理错误 | 协议跨版本翻译 |
 | `internal/workspace` | 通用内容扫描、glob、符号链接边界、事件和可选 Go 发现 | 发送 gopls 命令或依赖 gopls 自刷新 |
-| `internal/proxy` | 请求账本、代次发布、背压、失效与状态恢复 | 推测工具副作用或重放业务调用 |
+| `internal/proxy` | 请求账本、代次发布、背压、失效与状态恢复、可选 project_dir 适配 | 推测工具副作用或重放业务调用 |
 
 默认通用路径不需要 MCP SDK，也不需要运行 `go env`。Go 依赖解析仅在显式 `--go-discovery` 下启用。
 
@@ -42,6 +42,8 @@ flowchart TD
 并发扫描通过单工作区扫描门合并；扫描期间内容或 epoch 改变会有限重试。读取失败不能悄悄跳过必需输入。显式范围在可选 Go 解析失败时仍保留，最后成功发现的范围也继续监测。
 
 内部符号链接只哈希目标文本、不递归跟随；显式根的符号链接每次扫描重新解析。默认仅排除版本控制内部目录。监测根不是客户端 roots 的来源。
+
+启用 `--project-routing` 后，选中的项目目录替代默认 cwd 作为主监测根；额外 watch roots 仍固定到启动 cwd。显式 `project_dir` 的 canonical 目录同时用于后端 cwd 和该后端的 MCP roots，不从任意额外 watch root 推导 roots。
 
 检查点不构成文件系统事务。两次观察之间且没有事件可用的短暂变动无法证明发现。每次内容校验会消耗磁盘读取和 CPU，范围与性能应一起评估。
 
@@ -80,6 +82,22 @@ batch 仅在 `2025-03-26` profile 允许，按成员登记并计费。一次 bat
 
 ## 恢复与重新连接
 
+### 可选项目路由
+
+`ProjectConfig` 只在 `--project-routing` 启用时注入。默认 raw relay 继续保留原有工具参数和 schema。扩展动态读取原生 `tools/list`，仅在前端副本的 `inputSchema.properties` 中增加可选 `project_dir`，不硬编码 gopls 工具清单。重启恢复保存、比较的始终是原始后端目录，避免把增强后的 schema 与原始 schema 比较而要求重连。冲突字段和不能安全扩展的 schema 明确拒绝。
+
+独立 `tools/call` 在 admission 时验证绝对目录，解析符号链接，并剥离代理字段；缺省选择固定的启动项目。每个 queued 请求保存自己的选择。其他业务 JSON 保留 RawMessage，大整数不会经浮点转换。含工具调用的 batch 在处理任何成员前拒绝，不拆分到不同项目。
+
+单活动后端的换项目边界使用 `callBoundaryIdle`，覆盖在途有限请求、reverse responses、恢复请求、扫描、结果以及 writer ACK。尚有订阅、分页、任务或未知协议义务时拒绝换项目；不能把 A 的资源订阅重放到 B。目标 tracker/factory 先准备成功，再退出旧进程；只有确认旧进程清理完成才安装新 scope。已取消队头不拥有后续项目选择，`freshBoot` 继续只属于为其启动的 per-call 请求。
+
+换 scope 增加 scan token，watcher 回调也携带独立 scope 代号；旧扫描和旧 watcher 的晚到结果不修改新项目状态。扫描 goroutine 捕获实际 tracker。新 tracker 从目标目录重新建立完整内容检查点，避免使用 A 的指纹验证 B 的结果。
+
+显式项目后端发起的 `roots/list` 通过原有 reverse 分组账本本地应答；恢复握手期间也使用同一规则。客户端 `notifications/roots/list_changed` 在显式项目期间不转发。缺省调用回到启动项目后，真实客户端再次拥有 roots。普通协议请求继续使用当前物理 scope，允许资源退订等操作解除切换阻塞。
+
+可执行文件 locator、argv、环境和启动前身份检查保持固定，仅 cwd 和主监测根随项目改变。该功能与在目标目录中启动相同后端的语义一致，`GOWORK` 等构建环境仍有效，项目目录不是权限或模块隔离边界。
+
+### 通用恢复规则
+
 稳定代次中的通用转发与跨代恢复是两项不同承诺。恢复代码只持有已确认交付的协议状态，不保存业务调用作为重放队列。
 
 | 状态 | 当前策略 |
@@ -88,7 +106,7 @@ batch 仅在 `2025-03-26` profile 允许，按成员登记并计费。一次 bat
 | 标准日志级别 | 仅恢复成功确认且无未知扩展的设置 |
 | legacy 资源订阅 | 恢复确认订阅，再发送保守资源失效通知 |
 | tools/resources/resource templates/prompts 目录 | 合法 listChanged 通知，或完整分页快照比较；不全、变化或不可比较则重连 |
-| 客户端 roots、sampling、elicitation | 正常双向路由，由真实客户端响应；代理不替代客户端身份 |
+| 客户端 roots、sampling、elicitation | 默认由真实客户端响应；可选显式项目接管 roots，sampling/elicitation 仍双向路由 |
 | 现代逐请求 metadata | 每次保留原始版本、能力、身份；不继承上一请求默认值 |
 | 现代 MRTR | 原样转发 input_required 和客户端 continuation；不自动发起下一轮 |
 | 现代 subscriptions/listen | 跟踪 acknowledged/终止；进程边界结束旧订阅，客户端自行重新建立 |
