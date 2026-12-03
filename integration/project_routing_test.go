@@ -189,7 +189,10 @@ func TestRawProjectRoutingScopesAndLifecycle(t *testing.T) {
 	} {
 		t.Run(mode.name, func(t *testing.T) {
 			f, other := projectRoutingFixture(t)
-			alias := filepath.Join(f.root, "project-link")
+			// Evidence retention copies the fixture root's regular log files.
+			// Keep directory aliases in a separate scratch directory so that
+			// the archiver never attempts to read a directory symlink as a log.
+			alias := filepath.Join(t.TempDir(), "project-link")
 			if err := os.Symlink(other, alias); err != nil {
 				// Windows may lack symlink privileges. A dotted absolute path
 				// still checks canonical equality without skipping the scenario.
