@@ -68,6 +68,12 @@ GOPLS_INTEGRATION=1 GOPLS_BIN=/absolute/path/to/gopls \
 `TestRawLifecycleObserverFDObservation` 用确定性的权限错误、退出状态、PID 复用
 及无效 stat 覆盖这些边界，随现有 raw 测试和生命周期执行门禁一起运行。
 
+### 恢复时的目录通知
+
+`directory_notifications_test.go` 验证后端重建时，相同的完整工具目录不产生恢复合成通知。raw 用例覆盖 `per-call` 下的 `resident` / `on-demand`、项目路由开关、A → B → A，以及业务调用后的目录读取。它们同时确认进程确实替换、增强目录含 `project_dir`、业务调用没有重放。真实工具删除的对照用例要求通知保留、排队请求原样派发、原生错误不被掩盖。
+
+`TestRealGoplsRecoveryUnchangedToolsDoesNotNotify` 用真实 gopls 执行跨项目工作区、搜索与诊断，并检查每次调用后的完整目录与零冗余通知。它由已有 `^TestRealGopls` CI 选择器执行。这里验证的是代理到真实后端的协议行为；DSH 原始函数的独立复现与完整桌面验收边界见[修复说明](../docs/changes/unchanged-directory-notifications.md)。
+
 ### 按调用选择项目
 
 `project_routing_test.go` 的 `TestRawProjectRouting*` 使用两个独立目录，以及只在启动时按相对路径读取输入的 fixture。覆盖三种生命周期下 A→B→A、参数剥离、可选 schema、原生目录恢复比对、显式 roots、同项目复用、取消排队切换、非法目录和 batch 未派发、资源订阅阻塞，以及 watcher/轮询下目标项目的增删改和重命名。其新增 fixture flag 仅改变测试工具的 schema 和 listChanged 能力，不改变生产后端。

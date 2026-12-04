@@ -142,7 +142,7 @@ func Run(in io.Reader, out io.Writer, cfg Config) error {
 				}
 				_ = json.Unmarshal(msg.Params, &params)
 				response = result(msg.ID, map[string]any{"protocolVersion": params.ProtocolVersion, "serverInfo": map[string]string{"name": "raw-snapshot-fixture", "version": "1"}, "capabilities": map[string]any{"tools": map[string]bool{"listChanged": true}, "resources": map[string]bool{"subscribe": true, "listChanged": true}, "logging": map[string]any{}}, "instructions": "Fixture reads inputs only at boot."})
-				if slices.Contains(cfg.Args, "--project-routing-fixture") {
+				if slices.Contains(cfg.Args, "--project-routing-fixture") && !slices.Contains(cfg.Args, "--directory-list-changed") {
 					response = []byte(strings.Replace(string(response), `"tools":{"listChanged":true}`, `"tools":{"listChanged":false}`, 1))
 				}
 			case "server/discover":
