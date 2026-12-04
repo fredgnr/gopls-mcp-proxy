@@ -54,6 +54,20 @@ GOPLS_INTEGRATION=1 GOPLS_BIN=/absolute/path/to/gopls \
 
 ## 证据边界
 
+### Linux 退出期间的 FD 采样
+
+生命周期观测器读取进程表和 `/proc/<pid>/fd` 的时刻不同。代理退出时，FD 目录
+可能先失去读取权限，而旧进程快照仍显示它存活。因此，FD 读取后会重新读取
+`/proc/<pid>/stat`，核对 PID 和启动时间；确认原身份消失、PID 被复用、状态为
+`Z/X`，或同一身份带有 Linux `PF_EXITING` 标记时，将该次 FD 计数记为 `-1`。
+读取成功但身份已变化时，也不采用该计数。同一身份仍存活且没有退出标记时，
+权限错误仍会使观测失败；无法核验的新 stat 和其他读取错误也不会被忽略。
+
+`PF_EXITING` 只说明退出期间的 FD 指标不可用，不用于宣告代理、后端或 telemetry
+已经停止或回收。原有进程归属、存活数量和退出时限检查保持独立。
+`TestRawLifecycleObserverFDObservation` 用确定性的权限错误、退出状态、PID 复用
+及无效 stat 覆盖这些边界，随现有 raw 测试和生命周期执行门禁一起运行。
+
 ### 按调用选择项目
 
 `project_routing_test.go` 的 `TestRawProjectRouting*` 使用两个独立目录，以及只在启动时按相对路径读取输入的 fixture。覆盖三种生命周期下 A→B→A、参数剥离、可选 schema、原生目录恢复比对、显式 roots、同项目复用、取消排队切换、非法目录和 batch 未派发、资源订阅阻塞，以及 watcher/轮询下目标项目的增删改和重命名。其新增 fixture flag 仅改变测试工具的 schema 和 listChanged 能力，不改变生产后端。

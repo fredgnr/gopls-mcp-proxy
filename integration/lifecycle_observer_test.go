@@ -4,6 +4,7 @@ package integration
 // established while PPID links are observable, then retained across reparenting.
 // It is a sampler, not a proof that arbitrary daemonized descendants were seen.
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,6 +30,7 @@ type lifecycleProcess struct {
 	SID          string `json:"sid"`
 	Start        string `json:"start_identity"`
 	State        string `json:"state"`
+	Flags        uint64 `json:"flags,omitempty"`
 	RSS          int64  `json:"rss_bytes"`
 	Command      string `json:"command"`
 }
@@ -211,15 +213,49 @@ func (o *lifecycleObserver) observe(processes []lifecycleProcess, err error) {
 		}
 	}
 	if proxy, ok := present[o.proxyIdentity]; runtime.GOOS == "linux" && ok && proxy.live() {
-		if fds, err := os.ReadDir(fmt.Sprintf("/proc/%d/fd", o.pid)); err == nil {
-			sample.ProxyFD = len(fds)
-		} else if !os.IsNotExist(err) && !errors.Is(err, syscall.ESRCH) {
+		if count, err := readLifecycleProxyFDs(proxy, os.ReadDir, os.ReadFile); err == nil {
+			sample.ProxyFD = count
+		} else {
 			o.errors = append(o.errors, fmt.Sprintf("proxy FD observation: %v", err))
 		}
 	}
 	sort.Slice(sample.Processes, func(i, j int) bool { return sample.Processes[i].PID < sample.Processes[j].PID })
 	o.samples = append(o.samples, sample)
 }
+
+// Linux sets PF_EXITING before exit_mm removes access to the process's FD
+// directory, potentially before its stat state changes to Z/X. This flag only
+// makes the FD metric unavailable; live/exit/reaping checks still use State.
+const lifecycleLinuxPFExiting = 0x00000004
+
+func readLifecycleProxyFDs(proxy lifecycleProcess, readDir func(string) ([]os.DirEntry, error), readFile func(string) ([]byte, error)) (int, error) {
+	path := fmt.Sprintf("/proc/%d", proxy.PID)
+	fds, fdErr := readDir(path + "/fd")
+	if fdErr != nil && !os.IsNotExist(fdErr) && !errors.Is(fdErr, syscall.ESRCH) && !os.IsPermission(fdErr) {
+		return -1, fdErr
+	}
+	// The process-table snapshot predates the FD read. Recheck even after a
+	// successful read so a reused PID's descriptors are never attributed to it.
+	raw, err := readFile(path + "/stat")
+	if err != nil {
+		if os.IsNotExist(err) || errors.Is(err, syscall.ESRCH) {
+			return -1, nil
+		}
+		return -1, fmt.Errorf("recheck proxy identity: %w", err)
+	}
+	current, err := parseLifecycleProcStat(string(raw))
+	if err != nil {
+		return -1, fmt.Errorf("recheck proxy identity: %w", err)
+	}
+	if current.identity() != proxy.identity() || !current.live() || current.Flags&lifecycleLinuxPFExiting != 0 {
+		return -1, nil
+	}
+	if fdErr != nil {
+		return -1, fdErr
+	}
+	return len(fds), nil
+}
+
 func (o *lifecycleObserver) write(path string) error {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -394,11 +430,18 @@ func parseLifecycleProcStat(raw string) (lifecycleProcess, error) {
 	if err != nil {
 		return lifecycleProcess{}, err
 	}
+	flags, err := strconv.ParseUint(f[6], 10, 64)
+	if err != nil {
+		return lifecycleProcess{}, fmt.Errorf("invalid /proc stat flags: %w", err)
+	}
+	if _, err := strconv.ParseUint(f[19], 10, 64); err != nil {
+		return lifecycleProcess{}, fmt.Errorf("invalid /proc stat start identity: %w", err)
+	}
 	rss, err := strconv.ParseInt(f[21], 10, 64)
 	if err != nil {
 		return lifecycleProcess{}, err
 	}
-	return lifecycleProcess{PID: pid, PPID: number(f[1]), PGID: number(f[2]), SID: f[3], Start: f[19], State: f[0], RSS: rss * int64(os.Getpagesize()), Command: raw[left+1 : right]}, nil
+	return lifecycleProcess{PID: pid, PPID: number(f[1]), PGID: number(f[2]), SID: f[3], Start: f[19], State: f[0], Flags: flags, RSS: rss * int64(os.Getpagesize()), Command: raw[left+1 : right]}, nil
 }
 func parseLifecyclePS(raw string) ([]lifecycleProcess, error) {
 	var result []lifecycleProcess
@@ -424,7 +467,7 @@ func parseLifecyclePS(raw string) ([]lifecycleProcess, error) {
 func TestRawLifecycleObserverIdentityParsing(t *testing.T) {
 	proc := `123 (gopls (worker)) S 100 123 123 0 -1 4194304 0 0 0 0 0 0 0 0 20 0 1 0 987654 999999 42`
 	p, err := parseLifecycleProcStat(proc)
-	if err != nil || p.PID != 123 || p.PPID != 100 || p.Start != "987654" || p.RSS != 42*int64(os.Getpagesize()) {
+	if err != nil || p.PID != 123 || p.PPID != 100 || p.Start != "987654" || p.Flags != 4194304 || p.RSS != 42*int64(os.Getpagesize()) {
 		t.Fatalf("parse proc=%+v %v", p, err)
 	}
 	rows, err := parseLifecyclePS("123 100 123 abc Thu Oct 22 12:34:56 2026 1024 S /tmp/gopls telemetry\n")
@@ -435,6 +478,73 @@ func TestRawLifecycleObserverIdentityParsing(t *testing.T) {
 	changed.Start = "987655"
 	if p.identity() == changed.identity() {
 		t.Fatal("PID reuse merged identities")
+	}
+}
+
+func TestRawLifecycleObserverFDObservation(t *testing.T) {
+	proxy := lifecycleProcess{PID: 123, Start: "987654", State: "S"}
+	stat := func(state, start string, flags uint64) []byte {
+		return []byte(fmt.Sprintf("123 (proxy) %s 100 123 123 0 -1 %d 0 0 0 0 0 0 0 0 20 0 1 0 %s 999999 42", state, flags, start))
+	}
+	live := stat("S", proxy.Start, 0)
+	type observationCase struct {
+		name    string
+		fdErr   error
+		stat    []byte
+		statErr error
+		want    int
+		wantErr error
+		invalid bool
+	}
+	tests := []observationCase{
+		{name: "live", stat: live, want: 3},
+		{name: "success-before-pid-reuse", stat: stat("S", "987655", 0), want: -1},
+		{name: "success-before-exit", stat: stat("S", proxy.Start, lifecycleLinuxPFExiting), want: -1},
+		{name: "success-before-reap", statErr: syscall.ENOENT, want: -1},
+		{name: "stat-permission-denied", statErr: syscall.EACCES, want: -1, wantErr: syscall.EACCES},
+		{name: "stat-io-error", statErr: syscall.EIO, want: -1, wantErr: syscall.EIO},
+		{name: "short-stat", stat: []byte("123 (proxy) S"), want: -1, invalid: true},
+		{name: "invalid-flags", stat: bytes.Replace(live, []byte("0 -1 0"), []byte("0 -1 invalid"), 1), want: -1, invalid: true},
+		{name: "invalid-start", stat: stat("S", "invalid", 0), want: -1, invalid: true},
+		{name: "unrelated-fd-error", fdErr: syscall.EIO, stat: stat("Z", proxy.Start, lifecycleLinuxPFExiting), want: -1, wantErr: syscall.EIO},
+	}
+	for _, errno := range []syscall.Errno{syscall.EACCES, syscall.EPERM, syscall.ENOENT, syscall.ESRCH} {
+		for _, terminal := range []struct {
+			name string
+			stat []byte
+			err  error
+		}{
+			{name: "zombie", stat: stat("Z", proxy.Start, 0)},
+			{name: "dead", stat: stat("X", proxy.Start, 0)},
+			{name: "exiting-sleeping", stat: stat("S", proxy.Start, lifecycleLinuxPFExiting)},
+			{name: "exiting-running", stat: stat("R", proxy.Start, lifecycleLinuxPFExiting)},
+			{name: "reused", stat: stat("S", "987655", 0)},
+			{name: "reaped", err: syscall.ENOENT},
+			{name: "gone", err: syscall.ESRCH},
+		} {
+			tests = append(tests, observationCase{name: fmt.Sprintf("errno-%d-%s", errno, terminal.name), fdErr: errno, stat: terminal.stat, statErr: terminal.err, want: -1})
+		}
+		tests = append(tests, observationCase{name: fmt.Sprintf("errno-%d-still-live", errno), fdErr: errno, stat: live, want: -1, wantErr: errno})
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			readDir := func(path string) ([]os.DirEntry, error) {
+				if test.fdErr != nil {
+					return nil, &os.PathError{Op: "open", Path: path, Err: test.fdErr}
+				}
+				return make([]os.DirEntry, 3), nil
+			}
+			readFile := func(path string) ([]byte, error) {
+				if test.statErr != nil {
+					return nil, &os.PathError{Op: "open", Path: path, Err: test.statErr}
+				}
+				return test.stat, nil
+			}
+			count, err := readLifecycleProxyFDs(proxy, readDir, readFile)
+			if count != test.want || (test.invalid && err == nil) || (!test.invalid && !errors.Is(err, test.wantErr)) {
+				t.Fatalf("FD observation = (%d, %v), want (%d, %v), invalid=%t", count, err, test.want, test.wantErr, test.invalid)
+			}
+		})
 	}
 }
 
@@ -499,6 +609,11 @@ func TestRawLifecycleObserverOwnershipSurvivesReparenting(t *testing.T) {
 	o.observe([]lifecycleProcess{proxy, sidecar}, nil)
 	if o.owned[sidecar.identity()].ExitMS != nil || o.owned[sidecar.identity()].GoneMS != nil || o.owned[sidecar.identity()].Process.SID != "900003" {
 		t.Fatal("unavailable session lost known identity or was mistaken for process exit")
+	}
+	sidecar.Flags = lifecycleLinuxPFExiting
+	o.observe([]lifecycleProcess{proxy, sidecar}, nil)
+	if !sidecar.live() || o.owned[sidecar.identity()].ExitMS != nil || o.owned[sidecar.identity()].GoneMS != nil {
+		t.Fatal("PF_EXITING was mistaken for a non-running or reaped process")
 	}
 	sidecar.State = "Z"
 	sidecar.SID = "unavailable:zombie"
