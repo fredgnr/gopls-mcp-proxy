@@ -83,8 +83,13 @@ func (r *relay) advanceProject() bool {
 	}
 	if !r.recovery.IsPristine() {
 		blockers := r.recovery.SuspendBlockers()
-		if len(r.pending) != 0 {
-			blockers = append(blockers, "active_subscription")
+		for _, rec := range r.pending {
+			// Cancelled subscriptions stay in pending for late messages, but
+			// no longer pin the project after cancellation has been written.
+			if rec.long && !rec.cancelled {
+				blockers = append(blockers, "active_subscription")
+				break
+			}
 		}
 		if len(blockers) != 0 {
 			r.rejectProject(q, "project_switch_blocked", errors.New(strings.Join(blockers, ", ")))

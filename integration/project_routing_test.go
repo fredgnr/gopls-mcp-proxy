@@ -458,3 +458,61 @@ func TestRawProjectRoutingAdmission(t *testing.T) {
 		})
 	}
 }
+
+// A cancelled modern subscription need not return a terminal response. Its
+// retained request record must not pin the otherwise idle project forever.
+func TestRawProjectRoutingCancelledModernSubscription(t *testing.T) {
+	f, other := projectRoutingFixture(t)
+	p := f.proxyFlags(t, []string{"--project-routing"}, "--project-routing-fixture")
+	call := func(id, directory string) []byte {
+		t.Helper()
+		plain := projectRoutingParams("future_tool", directory)
+		return p.call(id, "tools/call", modernParams(plain[1:len(plain)-1]))
+	}
+	snapshot := func(id, directory string) testbackend.Snapshot {
+		t.Helper()
+		raw := call(id, directory)
+		var reply struct {
+			Result struct {
+				Snapshot testbackend.Snapshot `json:"structuredContent"`
+			} `json:"result"`
+			Error json.RawMessage `json:"error"`
+		}
+		if err := json.Unmarshal(raw, &reply); err != nil || len(reply.Error) != 0 || reply.Result.Snapshot.Boot == "" {
+			t.Fatalf("project tool snapshot failed: %s (%v)", raw, err)
+		}
+		return reply.Result.Snapshot
+	}
+	before := snapshot("1", other)
+	requireProjectRoutingDirectory(t, before, other)
+	p.send(`{"jsonrpc":"2.0","id":"sub","method":"subscriptions/listen","params":` + modernParams(`"notifications":{"toolsListChanged":true}`) + `}`)
+	if raw := p.next(); !bytes.Contains(raw, []byte(`"notifications/subscriptions/acknowledged"`)) {
+		t.Fatalf("missing subscription acknowledgement: %s", raw)
+	}
+	blocked := call("2", "")
+	requireProjectRoutingRejected(t, blocked)
+	if !bytes.Contains(blocked, []byte(`"reason":"project_switch_blocked"`)) {
+		t.Fatalf("unexpected active subscription rejection: %s", blocked)
+	}
+	if same := snapshot("3", other); same.Boot != before.Boot {
+		t.Fatal("rejected project switch replaced the subscribed backend")
+	}
+	p.send(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":"sub"}}`)
+	// This same-project round trip proves the backend consumed cancellation;
+	// the final switch cannot pass merely by racing an unrelated restart.
+	if same := snapshot("4", other); same.Boot != before.Boot {
+		t.Fatal("cancelling a subscription unexpectedly replaced the backend")
+	}
+	after := snapshot("5", "")
+	requireProjectRoutingDirectory(t, after, f.workspace)
+	requireInput(t, after, "main.go", "A")
+	requireBackendExited(t, before.PID)
+	if calls := perCallExecutions(t, f); len(calls) != 4 {
+		t.Fatalf("rejected call was dispatched or a tool was replayed: %+v", calls)
+	}
+	p.shutdown()
+	requireProjectRoutingSingleBackend(t, p)
+	for _, boot := range onDemandBoots(t, f) {
+		requireBackendExited(t, boot.PID)
+	}
+}

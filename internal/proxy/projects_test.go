@@ -191,6 +191,53 @@ func TestProjectSwitchRejectsUnportableSessionState(t *testing.T) {
 	}
 }
 
+func TestProjectSwitchAfterModernSubscriptionCancellation(t *testing.T) {
+	for _, liveSubscription := range []bool{false, true} {
+		t.Run(fmt.Sprintf("remaining-live=%t", liveSubscription), func(t *testing.T) {
+			r, _ := testRelay(t, protocol.ModernVersion)
+			before := r.proc
+			subscription := projectTestMessage(t, `{"jsonrpc":"2.0","id":1,"method":"subscriptions/listen","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}`)
+			rec := &record{msg: subscription, boot: before.ID, long: true}
+			r.pending[subscription.ID.Key] = rec
+			if liveSubscription {
+				other := projectTestMessage(t, `{"jsonrpc":"2.0","id":2,"method":"subscriptions/listen","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}`)
+				r.pending[other.ID.Key] = &record{msg: other, boot: before.ID, long: true}
+			}
+			opened := 0
+			r.cfg.Projects = &ProjectConfig{DefaultDir: t.TempDir(), Open: func(string) (Tracker, *backend.Factory, error) {
+				opened++
+				return &routerTracker{}, &backend.Factory{}, nil
+			}}
+			r.fromFront([]byte(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}`))
+			cancellation := routerRead(t, r.back)
+			r.fromFront(projectTestRequest(t, 3, t.TempDir()))
+			if r.advanceProject() || opened != 0 || r.phase != "ready" {
+				t.Fatal("project switch crossed the cancellation write acknowledgement")
+			}
+			if !rec.cancelled || r.pending[subscription.ID.Key] != rec {
+				t.Fatal("cancelled subscription must remain available to handle late messages")
+			}
+			r.written(writeDone{boot: before.ID, size: len(cancellation.raw)})
+			if !r.advanceProject() || r.proc != before || r.fatal != nil {
+				t.Fatal("project selection did not resolve after cancellation was written")
+			}
+			if liveSubscription {
+				response := routerRead(t, r.front).raw
+				reason, _ := wire.Get(response, "error", "data", "reason")
+				if string(reason) != `"project_switch_blocked"` || opened != 0 || r.phase != "ready" || len(r.queue) != 0 {
+					t.Fatalf("remaining live subscription failed to block the switch: %s", response)
+				}
+			} else {
+				if opened != 1 || r.phase != "draining" || len(r.queue) != 1 || r.queue[0].project == nil {
+					t.Fatal("cancelled subscription still blocked project selection")
+				}
+				routerEmpty(t, r.front)
+			}
+			routerEmpty(t, r.back)
+		})
+	}
+}
+
 func TestProjectCatalogKeepsRecoveryNative(t *testing.T) {
 	r, _ := testRelay(t, "2025-03-26")
 	var initial []byte
