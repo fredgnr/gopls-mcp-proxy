@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"sort"
 
 	"github.com/fredgnr/gopls-mcp-proxy/internal/protocol"
@@ -308,12 +309,20 @@ func (r *Recovery) Recover(ctx context.Context, exchange func(context.Context, [
 			return err
 		}
 	}
-	// Validate every unnotifiable directory before releasing any invalidations.
+	// A physical restart is not itself a directory change. Compare complete
+	// client-observed views before invalidating them, including directories that
+	// support listChanged. Publish no notifications until all checks succeed.
 	notifications := make(map[string]bool)
 	for _, method := range sortedRecoveryKeys(r.directories) {
 		kind := directoryKinds[method]
 		if r.listChanged(kind.capability) {
-			notifications[kind.notification] = true
+			unchanged, err := r.directoryUnchanged(ctx, method, exchange)
+			if err != nil {
+				return err
+			}
+			if !unchanged {
+				notifications[kind.notification] = true
+			}
 			continue
 		}
 		if err := r.compareDirectory(ctx, method, exchange); err != nil {
@@ -358,37 +367,54 @@ func (r *Recovery) exchange(ctx context.Context, request []byte, exchange func(c
 }
 
 func (r *Recovery) compareDirectory(ctx context.Context, method string, exchange func(context.Context, []byte) ([]byte, error)) error {
+	unchanged, err := r.directoryUnchanged(ctx, method, exchange)
+	if err != nil {
+		return err
+	}
+	if !unchanged {
+		return fmt.Errorf("%w: %s directory changed or cannot be compared", ErrReconnectRequired, method)
+	}
+	return nil
+}
+
+// directoryUnchanged proves equality with the complete client-delivered view.
+// false means a changed or incomparable view, which a legacy listChanged
+// capability can invalidate. An exchange failure is distinct: it must never be
+// hidden by notifying the client and publishing a failed candidate instead.
+// Snapshots retain every response field except IDs and generation-local cursors;
+// schemas, metadata, unknown fields, page boundaries and item order all matter.
+// The ledger stores native schemas. projectTools is a fixed, pure frontend
+// transformation, so native equality also proves equality of its project_dir
+// extension without mixing native and transformed responses in this ledger.
+func (r *Recovery) directoryUnchanged(ctx context.Context, method string, exchange func(context.Context, []byte) ([]byte, error)) (bool, error) {
 	view := r.directories[method]
-	if view.invalid || !view.complete || len(view.pages) == 0 {
-		return fmt.Errorf("%w: %s lacks a complete client-delivered directory view", ErrReconnectRequired, method)
+	if view == nil || view.invalid || !view.complete || len(view.pages) == 0 {
+		return false, nil
 	}
 	request := bytes.Clone(view.request)
 	seen := make(map[string]bool)
 	for i := 0; i < maxRecoveryPages; i++ {
 		response, err := r.exchange(ctx, request, exchange)
 		if err != nil {
-			return err
+			return false, err
 		}
 		page, next, hasNext, err := directoryPage(response, directoryKinds[method].field)
 		if err != nil || i >= len(view.pages) || !bytes.Equal(page, view.pages[i]) {
-			return fmt.Errorf("%w: %s directory changed or cannot be compared", ErrReconnectRequired, method)
+			return false, nil
 		}
 		if !hasNext {
-			if i+1 != len(view.pages) {
-				return fmt.Errorf("%w: %s directory lost pages", ErrReconnectRequired, method)
-			}
-			return nil
+			return i+1 == len(view.pages), nil
 		}
 		if seen[next] {
-			return fmt.Errorf("%w: %s repeated pagination cursor", ErrReconnectRequired, method)
+			return false, nil
 		}
 		seen[next] = true
 		request, err = recoveryCursor(view.request, next)
 		if err != nil {
-			return fmt.Errorf("%w: %s pagination: %v", ErrReconnectRequired, method, err)
+			return false, fmt.Errorf("%w: %s pagination: %v", ErrReconnectRequired, method, err)
 		}
 	}
-	return fmt.Errorf("%w: %s pagination budget exceeded", ErrReconnectRequired, method)
+	return false, nil
 }
 
 func (r *Recovery) listChanged(capability string) bool {
@@ -505,7 +531,59 @@ func canonicalRecoveryJSON(raw []byte) ([]byte, error) {
 	return json.Marshal(value)
 }
 
+// checkRecoveryJSONKeys rejects ambiguous evidence before map decoding can
+// discard duplicate fields. This only restricts recovery comparisons; normal
+// forwarding still preserves native bytes. In particular, projectTools rejects
+// duplicate schema associations, so folding them could hide an effective change.
+func checkRecoveryJSONKeys(raw []byte) error {
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber()
+	var visit func() error
+	visit = func() error {
+		token, err := decoder.Token()
+		if err != nil {
+			return err
+		}
+		delimiter, container := token.(json.Delim)
+		if !container {
+			return nil
+		}
+		if delimiter != '{' && delimiter != '[' {
+			return errors.New("invalid recovery JSON container")
+		}
+		keys := make(map[string]bool)
+		for decoder.More() {
+			if delimiter == '{' {
+				token, err := decoder.Token()
+				if err != nil {
+					return err
+				}
+				key, ok := token.(string)
+				if !ok || keys[key] {
+					return errors.New("ambiguous recovery JSON object key")
+				}
+				keys[key] = true
+			}
+			if err := visit(); err != nil {
+				return err
+			}
+		}
+		_, err = decoder.Token() // Decoder verifies the matching closing delimiter.
+		return err
+	}
+	if err := visit(); err != nil {
+		return err
+	}
+	if _, err := decoder.Token(); err != io.EOF {
+		return errors.New("invalid recovery JSON trailing content")
+	}
+	return nil
+}
+
 func recoveryResponseSnapshot(raw []byte, directory bool) ([]byte, error) {
+	if err := checkRecoveryJSONKeys(raw); err != nil {
+		return nil, err
+	}
 	var envelope map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &envelope); err != nil || envelope == nil {
 		return nil, errors.New("invalid response object")
@@ -523,6 +601,9 @@ func recoveryResponseSnapshot(raw []byte, directory bool) ([]byte, error) {
 }
 
 func recoveryRequestSnapshot(raw []byte) ([]byte, error) {
+	if err := checkRecoveryJSONKeys(raw); err != nil {
+		return nil, err
+	}
 	var envelope map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &envelope); err != nil {
 		return nil, err
