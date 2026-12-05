@@ -31,6 +31,8 @@ type Config struct {
 	// BeforeStart validates the fixed locator immediately before each spawn.
 	// Callers supply their identity policy; nil leaves the generic process
 	// factory usable without assuming the current executable is forbidden.
+	// Its context preserves the caller's values/deadline and is also cancelled
+	// by terminal Factory.CloseContext.
 	BeforeStart func(context.Context, string) error
 }
 
@@ -39,11 +41,22 @@ type Config struct {
 // resolved here so an upgrade is observed at the next ordinary spawn.
 type Factory struct {
 	cfg      Config
-	mu       sync.Mutex
+	gate     chan struct{}
+	lifetime context.Context
+	shutdown context.CancelFunc
 	previous *Process
+	auditMu  sync.Mutex
+	auditErr error
 }
 
 var bootSequence atomic.Uint64
+
+// ErrCleanupFailed means that owned backend cleanup was not confirmed. It is
+// distinct from an ordinary spawn failure or a cancelled startup: callers must
+// not discard it when the demand that caused the startup disappears.
+var ErrCleanupFailed = errors.New("backend cleanup failed")
+
+var ErrFactoryClosed = errors.New("backend factory closed")
 
 func NewFactory(cfg Config) (*Factory, error) {
 	if cfg.Env == nil {
@@ -79,12 +92,48 @@ func NewFactory(cfg Config) (*Factory, error) {
 	if cfg.Stderr == nil {
 		cfg.Stderr = os.Stderr
 	}
-	return &Factory{cfg: cfg}, nil
+	lifetime, shutdown := context.WithCancel(context.Background())
+	return &Factory{cfg: cfg, gate: make(chan struct{}, 1), lifetime: lifetime, shutdown: shutdown}, nil
 }
 
 // Locator returns the absolute command path fixed at factory construction.
 // A symlink path stays intact so ordinary upgrades can be observed on restart.
 func (f *Factory) Locator() string { return f.cfg.Executable }
+
+// CloseContext permanently stops new starts and audits the last owned process,
+// including a child that Start never returned to its caller. Start holds the
+// gate until ownership is recorded and cancellation cleanup has finished.
+// Taking the gate is bounded too: an unresponsive startup cannot turn shutdown
+// into an unlimited mutex wait. A timeout remains a cleanup failure even when
+// that startup eventually exits on its own.
+func (f *Factory) CloseContext(ctx context.Context) (err error) {
+	f.shutdown()
+	defer func() {
+		f.auditMu.Lock()
+		defer f.auditMu.Unlock()
+		// Preserve the first failure while still auditing on subsequent calls.
+		// A late successful cleanup cannot erase an earlier missing proof.
+		if f.auditErr == nil {
+			f.auditErr = err
+		} else if err == nil {
+			err = f.auditErr
+		} else {
+			err = errors.Join(f.auditErr, err)
+		}
+	}()
+	ctx, cancel := context.WithTimeout(ctx, f.cfg.CleanupTimeout)
+	defer cancel()
+	select {
+	case f.gate <- struct{}{}:
+		defer func() { <-f.gate }()
+	case <-ctx.Done():
+		return fmt.Errorf("%w: waiting for backend startup: %w", ErrCleanupFailed, ctx.Err())
+	}
+	if f.previous != nil {
+		return f.previous.CloseContext(ctx)
+	}
+	return nil
+}
 
 func resolveExecutable(name string, env []string, cwd string) (string, error) {
 	if name == "" {
@@ -141,13 +190,24 @@ type Process struct {
 }
 
 func (f *Factory) Start(ctx context.Context) (*Process, error) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
 	id := bootSequence.Add(1)
 	started := time.Now()
 	failed := func(err error) (*Process, error) {
 		f.cfg.Logger.Error("backend start failed", "boot_id", id, "error", err, "elapsed", time.Since(started))
 		return nil, fmt.Errorf("backend boot %d: %w", id, err)
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	stop := context.AfterFunc(f.lifetime, cancel)
+	defer stop()
+	defer cancel()
+	select {
+	case f.gate <- struct{}{}:
+		defer func() { <-f.gate }()
+	case <-ctx.Done():
+		return failed(ctx.Err())
+	}
+	if f.lifetime.Err() != nil {
+		return failed(ErrFactoryClosed)
 	}
 	if f.previous != nil && !f.previous.cleaned.Load() {
 		return failed(fmt.Errorf("previous backend boot %d has not completed cleanup", f.previous.ID))
@@ -301,6 +361,8 @@ func (p *Process) CloseContext(ctx context.Context) error {
 		}
 		if p.closeErr == nil {
 			p.cleaned.Store(true)
+		} else {
+			p.closeErr = fmt.Errorf("%w: %w", ErrCleanupFailed, p.closeErr)
 		}
 		p.logger.Info("backend cleanup", "boot_id", p.ID, "pid", p.PID(), "elapsed", time.Since(started), "error", p.closeErr)
 	})

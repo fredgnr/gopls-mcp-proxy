@@ -191,7 +191,7 @@ type relay struct {
 	cancel                                        context.CancelFunc
 	cfg                                           Config
 	tracker                                       Tracker
-	factory                                       *backend.Factory
+	factory                                       backendFactory
 	input                                         io.ReadCloser
 	output                                        io.WriteCloser
 	events                                        chan any
@@ -226,7 +226,19 @@ type relay struct {
 // Run owns both streams. Closing them is essential to interrupt blocked stdio.
 // Each connection has one reader and one ordered writer; only this event loop
 // changes generations or dispatches a never-before-written business request.
-func Run(parent context.Context, cfg Config, tracker Tracker, factory *backend.Factory, input io.ReadCloser, output io.WriteCloser) (runErr error) {
+func Run(parent context.Context, cfg Config, tracker Tracker, factory *backend.Factory, input io.ReadCloser, output io.WriteCloser) error {
+	return run(parent, cfg, tracker, factory, input, output)
+}
+
+// The factory retains ownership even when a cancelled Start never publishes a
+// Process to the relay. Both production and fault-injection tests use the same
+// final audit, independently of r.proc and the current relay phase.
+type backendFactory interface {
+	Start(context.Context) (*backend.Process, error)
+	CloseContext(context.Context) error
+}
+
+func run(parent context.Context, cfg Config, tracker Tracker, factory backendFactory, input io.ReadCloser, output io.WriteCloser) (runErr error) {
 	if err := cfg.Validate(); err != nil {
 		return err
 	}
@@ -237,22 +249,20 @@ func Run(parent context.Context, cfg Config, tracker Tracker, factory *backend.F
 	r := &relay{ctx: ctx, cancel: cancel, cfg: cfg, tracker: tracker, factory: factory, input: input, output: output, events: make(chan any, 16), startResult: make(chan startDone), front: make(chan writeItem, 16), phase: "idle", pending: map[string]*record{}, reverse: map[string]reverseRecord{}, controls: map[string]controlRequest{}, progress: map[string]*record{}, recovery: &Recovery{}, retryDelay: cfg.RetryMin}
 	defer func() {
 		cancel()
+		c, cc := context.WithTimeout(context.Background(), cfg.CleanupTimeout)
+		defer cc()
+		_ = input.Close()
+		_ = output.Close()
 		if r.startFinished != nil {
 			select {
 			case <-r.startFinished:
-			case <-time.After(cfg.CleanupTimeout):
-				runErr = errors.Join(runErr, errors.New("startup cleanup timeout"))
+			case <-c.Done():
+				runErr = errors.Join(runErr, fmt.Errorf("%w: startup cleanup timeout", backend.ErrCleanupFailed))
 			}
 		}
-		_ = input.Close()
-		_ = output.Close()
-		if r.proc != nil {
-			c, cc := context.WithTimeout(context.Background(), cfg.CleanupTimeout)
-			defer cc()
-			if err := r.proc.CloseContext(c); err != nil {
-				cfg.Logger.Error("backend cleanup failed", "error", err)
-				runErr = errors.Join(runErr, err)
-			}
+		if err := r.factory.CloseContext(c); err != nil {
+			cfg.Logger.Error("backend cleanup failed", "error", err)
+			runErr = errors.Join(runErr, err)
 		}
 	}()
 	go r.read(input, 0)
@@ -661,9 +671,9 @@ func (r *relay) scanned(e scanDone) {
 			select {
 			case r.startResult <- startDone{p, e.snap, err}:
 			case <-r.ctx.Done():
-				if p != nil {
-					_ = p.Close()
-				}
+				// Run joins this worker, then audits the factory's ownership.
+				// Cleanup errors must reach its return value, not be discarded
+				// by an unpublished candidate's local Close.
 			}
 		}()
 	case "publish":
@@ -713,6 +723,10 @@ func (r *relay) needsProtocolRecovery() bool {
 func (r *relay) started(e startDone) {
 	r.startCancel = nil
 	if e.err != nil {
+		if errors.Is(e.err, backend.ErrCleanupFailed) {
+			r.fatal = e.err
+			return
+		}
 		if r.onDemand() && (r.abandonedStart || !r.hasDemand()) {
 			r.enterDormant()
 			return
