@@ -29,6 +29,7 @@ class GoplsMcpProxy < Formula
   def install
     bin.install "gopls-mcp-proxy"
     doc.install "README.md", "BUILDINFO"
+    doc.install "LICENSE.fsnotify" if File.exist?("LICENSE.fsnotify")
   end
 
   def caveats

@@ -22,7 +22,7 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"github.com/fsnotify/fsnotify"
+	"github.com/fredgnr/gopls-mcp-proxy/internal/fsnotify"
 )
 
 type Fingerprint [32]byte

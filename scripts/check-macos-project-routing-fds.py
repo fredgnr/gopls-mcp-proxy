@@ -230,7 +230,79 @@ class Peer:
             pass
 
 
-def run_case(proxy, gopls, mode, root, deadline, count_fds, check_shrink):
+class FileChurn:
+    """Keep excluded files changing while their project's watcher is closed.
+
+    The first file remains on disk until the caller observes its new watch FD.
+    That handshake prevents an inactive watcher from passing this regression.
+    """
+
+    def __init__(self, root, deadline):
+        self.source = root / "fd-churn-source.dat"
+        self.renamed = root / "fd-churn-renamed.dat"
+        self.deadline = deadline
+        self.created = threading.Event()
+        self.release = threading.Event()
+        self.cycled = threading.Event()
+        self.stop = threading.Event()
+        self.lock = threading.Lock()
+        self.cycles = 0
+        self.errors = []
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+
+    def run(self):
+        try:
+            self.source.write_bytes(b"excluded watcher regression\n")
+            self.created.set()
+            while not self.release.wait(0.01):
+                if self.stop.is_set():
+                    return
+                if time.monotonic() >= self.deadline:
+                    raise TimeoutError("churn registration handshake timed out")
+            while not self.stop.is_set():
+                if time.monotonic() >= self.deadline:
+                    raise TimeoutError("file churn exhausted its parent budget")
+                self.source.replace(self.renamed)
+                self.renamed.unlink()
+                with self.lock:
+                    self.cycles += 1
+                self.cycled.set()
+                if self.stop.wait(0.002):
+                    return
+                self.source.write_bytes(b"excluded watcher regression\n")
+        except Exception as exc:
+            self.errors.append(f"{type(exc).__name__}: {exc}")
+        finally:
+            for path in (self.source, self.renamed):
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError as exc:
+                    self.errors.append(f"churn cleanup: {exc}")
+
+    def wait(self, event, stage):
+        deadline = min(self.deadline, time.monotonic() + 5)
+        while not event.wait(0.01):
+            if not self.thread.is_alive():
+                raise RuntimeError(f"file churn stopped during {stage}: {self.errors}")
+            if time.monotonic() >= deadline:
+                raise TimeoutError(f"file churn timed out during {stage}")
+
+    def count(self):
+        with self.lock:
+            return self.cycles
+
+    def close(self):
+        self.stop.set()
+        self.release.set()
+        self.thread.join(timeout=3)
+        errors = list(self.errors)
+        if self.thread.is_alive():
+            errors.append("file churn did not stop within three seconds")
+        return {"cycles": self.count(), "errors": errors}
+
+
+def run_case(proxy, gopls, mode, root, deadline, count_fds, check_shrink, check_churn=False):
     report = {"mode": mode, "child_fd_cap": FD_CAP if mode == "capped" else None,
               "status": "fail", "samples": [], "errors": []}
     peer = None
@@ -258,16 +330,40 @@ def run_case(proxy, gopls, mode, root, deadline, count_fds, check_shrink):
         initial = {"project": "a", "stage": "tools/list"}
         report["samples"].append(initial)
         baseline = peer.stable_fds(count_fds, initial, DATA_FILES)
+        current, current_fd = "a", baseline
         destinations = ["b", "a", "b", "a"] + (["small", "a"] if check_shrink else [])
         for index, name in enumerate(destinations, start=1):
-            sample = {"project": name, "stage": "tools/call"}
+            sample = {"project": name, "source_project": current, "stage": "tools/call"}
             report["samples"].append(sample)
-            start = time.monotonic()
+            churn = None
             try:
-                result = peer.rpc(index + 2, "tools/call", {
-                    "name": "go_workspace", "arguments": {"project_dir": str(projects[name])}})
+                if check_churn:
+                    churn = FileChurn(projects[current] / "local", deadline)
+                    sample["churn"] = {"fd_before_create": current_fd, "registration": {}}
+                    churn.wait(churn.created, "initial file creation")
+                    peer.stable_fds(count_fds, sample["churn"]["registration"],
+                                    current_fd + 1, current_fd + FD_TOLERANCE)
+                    churn.release.set()
+                    churn.wait(churn.cycled, "first create/rename/remove cycle")
+                    sample["churn"]["cycles_before_rpc"] = churn.count()
+                start = time.monotonic()
+                try:
+                    result = peer.rpc(index + 2, "tools/call", {
+                        "name": "go_workspace", "arguments": {"project_dir": str(projects[name])}})
+                finally:
+                    sample["seconds"] = round(time.monotonic() - start, 3)
+                    if churn is not None:
+                        sample["churn"]["cycles_after_rpc"] = churn.count()
             finally:
-                sample["seconds"] = round(time.monotonic() - start, 3)
+                if churn is not None:
+                    summary = churn.close()
+                    sample["churn"].update(summary)
+                    report["errors"].extend(f"file churn: {error}" for error in summary["errors"])
+            if churn is not None:
+                if sample["churn"]["errors"]:
+                    raise RuntimeError("file churn failed during the project switch")
+                if sample["churn"]["cycles_after_rpc"] <= sample["churn"]["cycles_before_rpc"]:
+                    raise RuntimeError("no create/rename/remove cycle overlapped the project switch")
             serialized = json.dumps(result)
             modules = {project for project in projects if f"example.org/{project}" in serialized}
             sample["modules"] = sorted(modules)
@@ -277,7 +373,8 @@ def run_case(proxy, gopls, mode, root, deadline, count_fds, check_shrink):
             sample["stage"] = "call_complete"
             minimum = DATA_FILES if name != "small" else 1
             maximum = baseline + FD_TOLERANCE - (DATA_FILES if name == "small" else 0)
-            peer.stable_fds(count_fds, sample, minimum, maximum)
+            current_fd = peer.stable_fds(count_fds, sample, minimum, maximum)
+            current = name
         # Compare like-for-like dormant samples as well as the initial live backend.
         large = [sample["fd"] for sample in report["samples"][1:] if sample["project"] != "small"]
         if max(large) - min(large) > FD_TOLERANCE:
@@ -310,9 +407,11 @@ def main():
     parser.add_argument("--mode", choices=("both", "uncapped", "capped"), default="both")
     parser.add_argument("--timeout", type=float, default=240, help="total work budget in seconds, plus bounded cleanup")
     parser.add_argument("--check-shrink", action="store_true", help="also switch to a small project and back")
+    parser.add_argument("--check-churn", action="store_true", help="change excluded files while switching projects")
     opts = parser.parse_args()
     report = {"status": "fail", "platform": platform.system(), "architecture": platform.machine(),
-              "data_files_per_project": DATA_FILES, "fd_tolerance": FD_TOLERANCE, "cases": []}
+              "data_files_per_project": DATA_FILES, "fd_tolerance": FD_TOLERANCE,
+              "check_churn": opts.check_churn, "cases": []}
     deadline = time.monotonic() + opts.timeout
     try:
         if platform.system() != "Darwin":
@@ -340,7 +439,7 @@ def main():
                 if time.monotonic() >= deadline:
                     raise TimeoutError("parent time budget exhausted before all cases ran")
                 report["cases"].append(run_case(proxy, gopls, mode, root / mode, deadline,
-                                                count_fds, opts.check_shrink))
+                                                count_fds, opts.check_shrink, opts.check_churn))
         if all(case["status"] == "pass" for case in report["cases"]):
             report["status"] = "pass"
     except (Exception, KeyboardInterrupt) as exc:

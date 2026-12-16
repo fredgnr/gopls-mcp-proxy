@@ -36,6 +36,7 @@ for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
     go build -mod=readonly -trimpath -buildvcs=false -ldflags "$ldflags" \
     -o "$stage/$name/gopls-mcp-proxy" ./cmd/gopls-mcp-proxy
   cp README.md "$stage/$name/README.md"
+  cp internal/fsnotify/LICENSE "$stage/$name/LICENSE.fsnotify"
   printf 'version=%s\ncommit=%s\ntarget=%s\ngo=%s\n' \
     "$version" "$commit" "$target" "$(go env GOVERSION)" > "$stage/$name/BUILDINFO"
 

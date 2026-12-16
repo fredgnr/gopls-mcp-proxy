@@ -175,6 +175,9 @@ type relay struct {
 	projectDir                                    string
 	watchSequence                                 uint64
 	watchCancel                                   context.CancelFunc
+	watchDone                                     chan struct{}
+	watchStopAt                                   time.Time
+	watchPending                                  bool
 	wakeAt, idleSince, toolWrittenAt, stopAt      time.Time
 	abandonedAt                                   time.Time
 	retiringCall                                  uint64
@@ -237,6 +240,7 @@ func Run(parent context.Context, cfg Config, tracker Tracker, factory *backend.F
 	r := &relay{ctx: ctx, cancel: cancel, cfg: cfg, tracker: tracker, factory: factory, input: input, output: output, events: make(chan any, 16), startResult: make(chan startDone), front: make(chan writeItem, 16), phase: "idle", pending: map[string]*record{}, reverse: map[string]reverseRecord{}, controls: map[string]controlRequest{}, progress: map[string]*record{}, recovery: &Recovery{}, retryDelay: cfg.RetryMin}
 	defer func() {
 		cancel()
+		r.cancelWatcher()
 		if r.startFinished != nil {
 			select {
 			case <-r.startFinished:
@@ -253,6 +257,10 @@ func Run(parent context.Context, cfg Config, tracker Tracker, factory *backend.F
 				cfg.Logger.Error("backend cleanup failed", "error", err)
 				runErr = errors.Join(runErr, err)
 			}
+		}
+		if err := r.finishWatcher(); err != nil {
+			cfg.Logger.Error("watcher cleanup failed", "error", err)
+			runErr = errors.Join(runErr, err)
 		}
 	}()
 	go r.read(input, 0)
@@ -495,6 +503,16 @@ func (r *relay) advance() {
 		if len(r.frontPending) == 0 || !time.Now().Before(r.closeAt) {
 			r.fatal = r.closingErr
 		}
+		return
+	}
+	projectHandled := false
+	if !r.watchStopAt.IsZero() && r.proc == nil {
+		// Cancellation can change the queue while an old watcher closes.
+		// Re-select before starting the pending watcher, so only the latest
+		// project acquires a new watch set after the shared exit barrier.
+		projectHandled = r.advanceProject()
+	}
+	if r.advanceWatcher() || r.fatal != nil || projectHandled {
 		return
 	}
 	if r.abandonUnneededWake() {

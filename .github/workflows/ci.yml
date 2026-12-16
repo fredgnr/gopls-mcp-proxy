@@ -101,33 +101,10 @@ jobs:
           with open("test-results/source.json", "w") as f:
               json.dump(metadata, f, indent=2)
           PY
-      - name: Confirm macOS FD regression detects the old dependency
+      - name: Confirm macOS watcher regressions reject unsafe baselines
         if: runner.os == 'macOS' && matrix.gopls == 'v0.23.0'
         shell: bash
-        run: |
-          baseline_mod="$RUNNER_TEMP/fsnotify-v1.9.0.mod"
-          cp go.mod "$baseline_mod"
-          cp go.sum "${baseline_mod%.mod}.sum"
-          go mod edit -modfile "$baseline_mod" -require github.com/fsnotify/fsnotify@v1.9.0
-          go mod download -modfile "$baseline_mod" github.com/fsnotify/fsnotify
-          set +e
-          go test -modfile "$baseline_mod" -json ./internal/workspace \
-            -run '^TestWatcherCloseReleasesFileDescriptors$' -count=1 \
-            > test-results/watcher-fd-baseline.json
-          baseline_status=$?
-          set -e
-          python3 - "$baseline_status" <<'PY'
-          import json, pathlib, sys
-          name = "TestWatcherCloseReleasesFileDescriptors"
-          events = [json.loads(line) for line in pathlib.Path("test-results/watcher-fd-baseline.json").read_text().splitlines()]
-          selected = [event for event in events if event.get("Test") == name]
-          actions = {event["Action"] for event in selected}
-          output = "".join(event.get("Output", "") for event in selected)
-          print(output)
-          if sys.argv[1] != "1" or not {"run", "fail"} <= actions or "skip" in actions or "watcher leaked file descriptors after close" not in output:
-              raise SystemExit("old fsnotify did not fail the expected FD-release assertion")
-          print("Confirmed: fsnotify v1.9.0 leaks descriptors in the Tracker.Watch regression.")
-          PY
+        run: python3 scripts/check-macos-watcher-baseline.py
       - name: Unit and protocol components (race)
         shell: bash
         run: |
@@ -135,6 +112,9 @@ jobs:
           go test -race -json ./cmd/... ./internal/... -count=1 | tee test-results/unit.json
           python3 scripts/check-launcher-tests.py unit test-results/unit.json > test-results/launcher-unit.json
           python3 scripts/check-lifecycle-tests.py unit test-results/unit.json > test-results/lifecycle-unit.json
+      - name: Require native macOS watcher lifecycle regressions
+        if: runner.os == 'macOS'
+        run: python3 scripts/check-watcher-tests.py test-results/unit.json > test-results/watcher-lifecycle.json
       - name: Raw backend independent refresh and protocol contract (required)
         env:
           PROXY_TEST_EVIDENCE_DIR: ${{ runner.temp }}/proxy-evidence
@@ -153,7 +133,7 @@ jobs:
         shell: bash
         run: |
           python3 scripts/check-macos-project-routing-fds.py \
-            --proxy "$PWD/gopls-mcp-proxy" --check-shrink > test-results/project-routing-fds.json
+            --proxy "$PWD/gopls-mcp-proxy" --check-shrink --check-churn > test-results/project-routing-fds.json
       - name: Real gopls interoperability and proxy-owned content refresh
         if: matrix.integration
         env:
