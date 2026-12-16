@@ -1,0 +1,559 @@
+{
+  "schema_version": 1,
+  "upstream_repository": "https://github.com/fsnotify/fsnotify",
+  "upstream_version": "v1.10.1",
+  "upstream_commit": "76b01a6e8f502187fecedea8b025e79e5a86085c",
+  "upstream_go_version": "1.23",
+  "upstream_go_mod_blob_sha1": "ad441c2d675003bf6a0105561435086cd5e12ddd",
+  "upstream_go_sum_blob_sha1": "d4673ecfbf773fc2232945a3881785f1fb009346",
+  "upstream_license": "BSD-3-Clause",
+  "local_package": "github.com/fredgnr/gopls-mcp-proxy/internal/fsnotify",
+  "import_relocation": {
+    "from": "github.com/fsnotify/fsnotify/internal",
+    "to": "github.com/fredgnr/gopls-mcp-proxy/internal/fsnotify/internal"
+  },
+  "functional_changes": [
+    "backend_kqueue.go",
+    "fsnotify_test.go"
+  ],
+  "patch_reference": {
+    "issue": "https://github.com/fsnotify/fsnotify/issues/788",
+    "pull_request": "https://github.com/fsnotify/fsnotify/pull/789",
+    "head": "7d79a83e4b6a72c45bfdabc56218d4a0a6dcbe34"
+  },
+  "upstream_files": [
+    {
+      "path": "CHANGELOG.md",
+      "git_blob_sha1": "3027f3c67a235e632a0baf0e0cc5e625485f2236",
+      "size_bytes": 24914
+    },
+    {
+      "path": "CONTRIBUTING.md",
+      "git_blob_sha1": "cd0ee612da64e409fd7877c47d7dcefda0bd9de4",
+      "size_bytes": 4536
+    },
+    {
+      "path": "LICENSE",
+      "git_blob_sha1": "fb03ade750679c3698579f0243a066f1d107eae0",
+      "size_bytes": 1531
+    },
+    {
+      "path": "README.md",
+      "git_blob_sha1": "2e56ef4c9a57042e570167df824cb6fa2745e446",
+      "size_bytes": 8584
+    },
+    {
+      "path": "backend_fen.go",
+      "git_blob_sha1": "e43c6d088cc03ae47a5fe3237b5b68ff16b38c99",
+      "size_bytes": 11556
+    },
+    {
+      "path": "backend_fen_test.go",
+      "git_blob_sha1": "3c464480700ba379d43068c1fd68c3bd4bd8224c",
+      "size_bytes": 1240
+    },
+    {
+      "path": "backend_inotify.go",
+      "git_blob_sha1": "4c3f6f7c283191e797474942476192f2c62c1895",
+      "size_bytes": 15446
+    },
+    {
+      "path": "backend_inotify_test.go",
+      "git_blob_sha1": "452dc49e5916979b2eeb1c43023c1a25a76a0f75",
+      "size_bytes": 4980
+    },
+    {
+      "path": "backend_kqueue.go",
+      "git_blob_sha1": "d2c8cfb6c6a95ef9150fb1fe5bffdf2a11962c81",
+      "size_bytes": 18710
+    },
+    {
+      "path": "backend_kqueue_test.go",
+      "git_blob_sha1": "d0bab8cf90ce7674f619ff36890fae9dffdb1aed",
+      "size_bytes": 3787
+    },
+    {
+      "path": "backend_other.go",
+      "git_blob_sha1": "b8c0ad72267562f1581f75e74e6cc0cce8204b0b",
+      "size_bytes": 830
+    },
+    {
+      "path": "backend_windows.go",
+      "git_blob_sha1": "fb9210f24eda734f3d6d239553ba857a4d5b474f",
+      "size_bytes": 17232
+    },
+    {
+      "path": "backend_windows_test.go",
+      "git_blob_sha1": "898089444f3de7fb270c9b4c0e2d87312afc20ca",
+      "size_bytes": 2467
+    },
+    {
+      "path": "fsnotify.go",
+      "git_blob_sha1": "38cb4dd481ce431c6f124a2e67a886ca7d5f7d7a",
+      "size_bytes": 19157
+    },
+    {
+      "path": "fsnotify_test.go",
+      "git_blob_sha1": "374eb4af997309648d35777b9ced676e96fb0d6d",
+      "size_bytes": 24855
+    },
+    {
+      "path": "helpers_test.go",
+      "git_blob_sha1": "7d591b21a8a1e25f0eac960e2a0ab5a749846cfd",
+      "size_bytes": 24257
+    },
+    {
+      "path": "internal/darwin.go",
+      "git_blob_sha1": "6721aa609685d6b60d17e4e4f6e110330af04285",
+      "size_bytes": 433
+    },
+    {
+      "path": "internal/debug_darwin.go",
+      "git_blob_sha1": "7600180742b172c914f557b499b94c024af191ce",
+      "size_bytes": 308
+    },
+    {
+      "path": "internal/debug_dragonfly.go",
+      "git_blob_sha1": "7600180742b172c914f557b499b94c024af191ce",
+      "size_bytes": 308
+    },
+    {
+      "path": "internal/debug_freebsd.go",
+      "git_blob_sha1": "b9e45f55512c7ea44ece70b61acb0f46f3df933f",
+      "size_bytes": 488
+    },
+    {
+      "path": "internal/debug_kqueue.go",
+      "git_blob_sha1": "5d8116436dbf4b92b4e2c8e3c088e33847374cf6",
+      "size_bytes": 591
+    },
+    {
+      "path": "internal/debug_linux.go",
+      "git_blob_sha1": "35c734be4311bd895e3e7814c3c8c923f2117c39",
+      "size_bytes": 1259
+    },
+    {
+      "path": "internal/debug_netbsd.go",
+      "git_blob_sha1": "7600180742b172c914f557b499b94c024af191ce",
+      "size_bytes": 308
+    },
+    {
+      "path": "internal/debug_openbsd.go",
+      "git_blob_sha1": "871766d699719c383a0646694a83cf46e9c319dc",
+      "size_bytes": 348
+    },
+    {
+      "path": "internal/debug_solaris.go",
+      "git_blob_sha1": "f1b2e73bd5ba98873f864e29640831eb47cee421",
+      "size_bytes": 965
+    },
+    {
+      "path": "internal/debug_windows.go",
+      "git_blob_sha1": "52bf4ce53b569d4108bf8c92a3e08865359ce9ab",
+      "size_bytes": 877
+    },
+    {
+      "path": "internal/freebsd.go",
+      "git_blob_sha1": "758a2490525cd262f866d5c0e3388a19840f51aa",
+      "size_bytes": 442
+    },
+    {
+      "path": "internal/internal.go",
+      "git_blob_sha1": "7daa45e19eecb3d7a1d79ab7894137cc0a5c6c6e",
+      "size_bytes": 60
+    },
+    {
+      "path": "internal/unix.go",
+      "git_blob_sha1": "9c66f5d30db085cbf5e9cd3f4a2a1ecf07c67318",
+      "size_bytes": 468
+    },
+    {
+      "path": "internal/unix2.go",
+      "git_blob_sha1": "b2d89592f7c257799b065072f020bbf4294d6fe2",
+      "size_bytes": 690
+    },
+    {
+      "path": "internal/windows.go",
+      "git_blob_sha1": "e24d56926418d5e5ce67c8dbc5c7c6791b813e48",
+      "size_bytes": 913
+    },
+    {
+      "path": "internal/ztest/diff.go",
+      "git_blob_sha1": "b4bd2ed5ce7554cb4cc4988a73e15175581161e6",
+      "size_bytes": 16871
+    },
+    {
+      "path": "internal/ztest/diff_test.go",
+      "git_blob_sha1": "b9b5ea4c20c6a707ed16bf348e26f854ac24db42",
+      "size_bytes": 7225
+    },
+    {
+      "path": "shared.go",
+      "git_blob_sha1": "3ee9b58f1d2b44dfc099c860c83b5c56c8d3b715",
+      "size_bytes": 1035
+    },
+    {
+      "path": "system_bsd.go",
+      "git_blob_sha1": "f65e8fe3edce58f005d88de1e0bddeddc0de1a17",
+      "size_bytes": 170
+    },
+    {
+      "path": "system_darwin.go",
+      "git_blob_sha1": "a29fc7aab62011188fecd131fdcf654e7f77976c",
+      "size_bytes": 163
+    },
+    {
+      "path": "testdata/watch-dir/bug-277",
+      "git_blob_sha1": "04b05cb17b1f03903d6adbff64cdfcfddf5eba05",
+      "size_bytes": 415
+    },
+    {
+      "path": "testdata/watch-dir/bug-727",
+      "git_blob_sha1": "68820a3fc1862b787305d40ae0cf8d016468fe9e",
+      "size_bytes": 357
+    },
+    {
+      "path": "testdata/watch-dir/create-cyclic-symlink",
+      "git_blob_sha1": "5f2d40cbe6f48c93440bc2c659c3fce08b765679",
+      "size_bytes": 192
+    },
+    {
+      "path": "testdata/watch-dir/create-dev",
+      "git_blob_sha1": "e3ba2cea763418375d196f577d2118080693d0c8",
+      "size_bytes": 59
+    },
+    {
+      "path": "testdata/watch-dir/create-dir",
+      "git_blob_sha1": "753a2b6bdff4e2e51f53daf6e1c9648b80ab8ace",
+      "size_bytes": 68
+    },
+    {
+      "path": "testdata/watch-dir/create-empty-file",
+      "git_blob_sha1": "1c65a558b1a3bc8186f1576be44e9c5a6b81494a",
+      "size_bytes": 71
+    },
+    {
+      "path": "testdata/watch-dir/create-fifo",
+      "git_blob_sha1": "a29cdd3a2dfefa28af0e9f3c26d9fb144a012a88",
+      "size_bytes": 62
+    },
+    {
+      "path": "testdata/watch-dir/create-file-in-subdir",
+      "git_blob_sha1": "adb79b71aebae51f26fb7e49d9a21b64e8f86818",
+      "size_bytes": 102
+    },
+    {
+      "path": "testdata/watch-dir/create-file-with-data",
+      "git_blob_sha1": "0390d0980b734f280ae8bc6f13c6225aaacfd2fc",
+      "size_bytes": 107
+    },
+    {
+      "path": "testdata/watch-dir/create-unresolvable-symlink",
+      "git_blob_sha1": "8b9fc1b384fa87e5f2d9754fb66c37199017fd98",
+      "size_bytes": 161
+    },
+    {
+      "path": "testdata/watch-dir/dir-only",
+      "git_blob_sha1": "b445240875652eb4abb3bad1051d87ec024ddf76",
+      "size_bytes": 146
+    },
+    {
+      "path": "testdata/watch-dir/make-file-unreadable",
+      "git_blob_sha1": "259e9646e57d1aa0bd8085b771cfb3faa8cc3e37",
+      "size_bytes": 293
+    },
+    {
+      "path": "testdata/watch-dir/multiple-creates",
+      "git_blob_sha1": "1f89f88dc09c2c85770e8fd900f72fc04360dbb5",
+      "size_bytes": 480
+    },
+    {
+      "path": "testdata/watch-dir/only-chmod",
+      "git_blob_sha1": "d9acaf3942d990dd434f5f79d66d9d8d1b4523a0",
+      "size_bytes": 434
+    },
+    {
+      "path": "testdata/watch-dir/only-create",
+      "git_blob_sha1": "8c289be339b816dbbb707e83061186ff7e78e329",
+      "size_bytes": 435
+    },
+    {
+      "path": "testdata/watch-dir/only-remove",
+      "git_blob_sha1": "8f7a6fe30a9c2e61a08c4dd12ca04bcb7b549e1d",
+      "size_bytes": 435
+    },
+    {
+      "path": "testdata/watch-dir/only-rename",
+      "git_blob_sha1": "4343657433bbc2de427d21bdba1dc63ebc7d3e1f",
+      "size_bytes": 663
+    },
+    {
+      "path": "testdata/watch-dir/only-write",
+      "git_blob_sha1": "8348ab179bb1b9baf08f72396444d3dc54fd3bba",
+      "size_bytes": 415
+    },
+    {
+      "path": "testdata/watch-dir/op-all",
+      "git_blob_sha1": "6472c6b987e027f63052e22c5df41439700e1ecc",
+      "size_bytes": 481
+    },
+    {
+      "path": "testdata/watch-dir/op-closeread",
+      "git_blob_sha1": "e794dbe7a059ec03a3c9663b5f1ad0a685c9bb59",
+      "size_bytes": 142
+    },
+    {
+      "path": "testdata/watch-dir/op-closewrite",
+      "git_blob_sha1": "816c39c4cff6ef7f0b34bc9a3e7a868d1ee5d10a",
+      "size_bytes": 347
+    },
+    {
+      "path": "testdata/watch-dir/op-open",
+      "git_blob_sha1": "18b24d03de7a0ef869cc4463136b23d00c6e56ef",
+      "size_bytes": 118
+    },
+    {
+      "path": "testdata/watch-dir/op-read",
+      "git_blob_sha1": "e5a87ac4b5c8678e875998da136406c99cb72dc8",
+      "size_bytes": 124
+    },
+    {
+      "path": "testdata/watch-dir/remove-symlink",
+      "git_blob_sha1": "e54c338980c6a77cb8ce0056fd7849ee119e29eb",
+      "size_bytes": 156
+    },
+    {
+      "path": "testdata/watch-dir/remove-while-watching-parent",
+      "git_blob_sha1": "6da63708cadaf1a65677e6f1584a704864408023",
+      "size_bytes": 449
+    },
+    {
+      "path": "testdata/watch-dir/rename-file",
+      "git_blob_sha1": "2580bb2863ade5cd8aa02a62109f66623d84f29f",
+      "size_bytes": 122
+    },
+    {
+      "path": "testdata/watch-dir/rename-from-other-watch",
+      "git_blob_sha1": "6932811b694b21123e149cfbb71092ea11218067",
+      "size_bytes": 435
+    },
+    {
+      "path": "testdata/watch-dir/rename-from-unwatched",
+      "git_blob_sha1": "4729815546827c23df06aff1e2595f4a41065db0",
+      "size_bytes": 143
+    },
+    {
+      "path": "testdata/watch-dir/rename-from-unwatched-overwrite",
+      "git_blob_sha1": "d137b14bba3cfdd1a933f372bad9c954c234c8de",
+      "size_bytes": 337
+    },
+    {
+      "path": "testdata/watch-dir/rename-nested-watched-dir",
+      "git_blob_sha1": "ae61db10a91ad1c12008853957f3af4f33eb1593",
+      "size_bytes": 544
+    },
+    {
+      "path": "testdata/watch-dir/rename-overwrite",
+      "git_blob_sha1": "96801647a1bceb21be2041fb349e1e51ba8b58e0",
+      "size_bytes": 372
+    },
+    {
+      "path": "testdata/watch-dir/rename-symlink",
+      "git_blob_sha1": "3c48c17550e9e5f9f0223a270b870e2212ab052b",
+      "size_bytes": 210
+    },
+    {
+      "path": "testdata/watch-dir/rename-to-unwatched",
+      "git_blob_sha1": "4f644cd7485d81715f2e7448771f8f1b6ac4f1ee",
+      "size_bytes": 558
+    },
+    {
+      "path": "testdata/watch-dir/rename-watched-dir",
+      "git_blob_sha1": "34032943e48b0c04d08ee58a235f841c09348a6f",
+      "size_bytes": 212
+    },
+    {
+      "path": "testdata/watch-dir/subdir",
+      "git_blob_sha1": "1dc7cad983d99b4f1d86374487787952139d2003",
+      "size_bytes": 570
+    },
+    {
+      "path": "testdata/watch-dir/symlink-dir",
+      "git_blob_sha1": "d32bfca2d498a9d127a926dce1a429f4fe03d523",
+      "size_bytes": 739
+    },
+    {
+      "path": "testdata/watch-dir/symlink-file",
+      "git_blob_sha1": "cb76a91557b7bb55cc1762062300506b22bd4431",
+      "size_bytes": 163
+    },
+    {
+      "path": "testdata/watch-dir/truncate-file",
+      "git_blob_sha1": "c3903299e06f870149eb52f09914e394be89ee9b",
+      "size_bytes": 270
+    },
+    {
+      "path": "testdata/watch-dir/unreadable-file",
+      "git_blob_sha1": "e53314e33552874b811c6bd1722c3d80e46b09f6",
+      "size_bytes": 419
+    },
+    {
+      "path": "testdata/watch-dir/watch-dir-inside-watched",
+      "git_blob_sha1": "57d8732da383ad975b393339400ad6509781b2c1",
+      "size_bytes": 637
+    },
+    {
+      "path": "testdata/watch-dir/watch-file-inside-watched-dir",
+      "git_blob_sha1": "3e5e7cb847dd18b3c8892a57998f8fd30d03b5c0",
+      "size_bytes": 426
+    },
+    {
+      "path": "testdata/watch-dir/watch-twice",
+      "git_blob_sha1": "0467041cfccc4e1c2721dcb452b55b8360a504a4",
+      "size_bytes": 175
+    },
+    {
+      "path": "testdata/watch-file/chmod",
+      "git_blob_sha1": "bee71dec6c83f5f13beae1575e9e413348b2302d",
+      "size_bytes": 135
+    },
+    {
+      "path": "testdata/watch-file/chmod-after-write",
+      "git_blob_sha1": "0e24cf4eb6cb27b0158d3279ac40f8ab9bc22dcf",
+      "size_bytes": 203
+    },
+    {
+      "path": "testdata/watch-file/op-all",
+      "git_blob_sha1": "22f327e6d905d210d66b403a42a8ce37db7d4919",
+      "size_bytes": 330
+    },
+    {
+      "path": "testdata/watch-file/op-closeread",
+      "git_blob_sha1": "52d992816018337f9074b9c84c08c42c8396b9ed",
+      "size_bytes": 146
+    },
+    {
+      "path": "testdata/watch-file/op-closewrite",
+      "git_blob_sha1": "b320b601b62a6493103ffdb9a519ed6530930a1d",
+      "size_bytes": 289
+    },
+    {
+      "path": "testdata/watch-file/op-open",
+      "git_blob_sha1": "2f493c48fb88b4feb576f3fb2146a0874e63ca85",
+      "size_bytes": 122
+    },
+    {
+      "path": "testdata/watch-file/op-read",
+      "git_blob_sha1": "a3df7056b175402ebdf5b3a6da49d0dbffc7e919",
+      "size_bytes": 128
+    },
+    {
+      "path": "testdata/watch-file/overwrite-watched-file",
+      "git_blob_sha1": "de6f8e3647f9d4d66a29b0b9c0e03a249ec36468",
+      "size_bytes": 419
+    },
+    {
+      "path": "testdata/watch-file/overwrite-watched-file-with-watched-file",
+      "git_blob_sha1": "15ca7f58adf305a9ec7d48387f22c92fea62f89f",
+      "size_bytes": 661
+    },
+    {
+      "path": "testdata/watch-file/re-add-renamed-file",
+      "git_blob_sha1": "cfb3a66d8fc94cb84ac01ad49f4a9263e274854a",
+      "size_bytes": 395
+    },
+    {
+      "path": "testdata/watch-file/remove-watched-file",
+      "git_blob_sha1": "7f01a31bc05fcc3a323b3ea4975a7113a3c5092f",
+      "size_bytes": 160
+    },
+    {
+      "path": "testdata/watch-file/rename-watched-file",
+      "git_blob_sha1": "963dbe74d5b12475aa215c4ba929f934b3f5a642",
+      "size_bytes": 238
+    },
+    {
+      "path": "testdata/watch-file/watch-twice",
+      "git_blob_sha1": "d24be2a3b97bca6e0b111ca18dc78c07e4ba7a6d",
+      "size_bytes": 108
+    },
+    {
+      "path": "testdata/watch-recurse/add-dir",
+      "git_blob_sha1": "57f9f37db57aedcfec9192be4e80e386b4bff082",
+      "size_bytes": 864
+    },
+    {
+      "path": "testdata/watch-recurse/add-file",
+      "git_blob_sha1": "9dd6d0ad6936b76091eda7b3a0ccf08dca7c2260",
+      "size_bytes": 300
+    },
+    {
+      "path": "testdata/watch-recurse/remove-dir",
+      "git_blob_sha1": "960475f352ead72d955042ba2bb7e62aea36bb82",
+      "size_bytes": 658
+    },
+    {
+      "path": "testdata/watch-recurse/remove-recursive",
+      "git_blob_sha1": "50d2040ff317ab0c13908f4458eb6ad5334a5485",
+      "size_bytes": 551
+    },
+    {
+      "path": "testdata/watch-recurse/remove-watched-dir",
+      "git_blob_sha1": "78ff300724d999b60e722de63fee12047221fd6d",
+      "size_bytes": 1344
+    },
+    {
+      "path": "testdata/watch-recurse/rename-dir",
+      "git_blob_sha1": "e4469728c9e72d4d751175329c9aff22ff5781eb",
+      "size_bytes": 728
+    },
+    {
+      "path": "testdata/watch-recurse/rename-to-different-dir",
+      "git_blob_sha1": "f50ad6995b354d30713ed19b36030f5d87b099fa",
+      "size_bytes": 503
+    },
+    {
+      "path": "testdata/watch-recurse/rename-watched-dir",
+      "git_blob_sha1": "ce68efa75dffb7a6db98f745fa1130c09e842349",
+      "size_bytes": 168
+    },
+    {
+      "path": "testdata/watch-symlink/to-dir",
+      "git_blob_sha1": "976810a8f6acc3b5c3cfbd5d5260958f28373d05",
+      "size_bytes": 152
+    },
+    {
+      "path": "testdata/watch-symlink/to-dir-relative",
+      "git_blob_sha1": "477d6a91990dd4f04c5e20d10e8ea13f6356fa71",
+      "size_bytes": 133
+    },
+    {
+      "path": "testdata/watch-symlink/to-file",
+      "git_blob_sha1": "7cc28778a530a590b1c12b735c93d41d26b2ba37",
+      "size_bytes": 177
+    },
+    {
+      "path": "testdata/watch-symlink/to-file-relative",
+      "git_blob_sha1": "767a68bf054b5118ac7167ab6dfa0e4141c5a01e",
+      "size_bytes": 179
+    }
+  ],
+  "omitted_upstream_paths": [
+    ".github/FUNDING.yml",
+    ".github/ISSUE_TEMPLATE/bug.yml",
+    ".github/ISSUE_TEMPLATE/other.md",
+    ".github/workflows/staticcheck.yml",
+    ".github/workflows/test.yml",
+    ".gitignore",
+    ".mailmap",
+    "cmd/fsnotify/closewrite.go",
+    "cmd/fsnotify/dedup.go",
+    "cmd/fsnotify/file.go",
+    "cmd/fsnotify/main.go",
+    "cmd/fsnotify/watch.go",
+    "go.mod",
+    "go.sum",
+    "staticcheck.conf",
+    "test/kqueue.c"
+  ]
+}

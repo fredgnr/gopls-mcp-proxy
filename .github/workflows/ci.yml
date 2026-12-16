@@ -101,6 +101,10 @@ jobs:
           with open("test-results/source.json", "w") as f:
               json.dump(metadata, f, indent=2)
           PY
+      - name: Confirm macOS watcher regressions reject unsafe baselines
+        if: runner.os == 'macOS' && matrix.gopls == 'v0.23.0'
+        shell: bash
+        run: python3 scripts/check-macos-watcher-baseline.py
       - name: Unit and protocol components (race)
         shell: bash
         run: |
@@ -108,6 +112,9 @@ jobs:
           go test -race -json ./cmd/... ./internal/... -count=1 | tee test-results/unit.json
           python3 scripts/check-launcher-tests.py unit test-results/unit.json > test-results/launcher-unit.json
           python3 scripts/check-lifecycle-tests.py unit test-results/unit.json > test-results/lifecycle-unit.json
+      - name: Require native macOS watcher lifecycle regressions
+        if: runner.os == 'macOS'
+        run: python3 scripts/check-watcher-tests.py test-results/unit.json > test-results/watcher-lifecycle.json
       - name: Raw backend independent refresh and protocol contract (required)
         env:
           PROXY_TEST_EVIDENCE_DIR: ${{ runner.temp }}/proxy-evidence
@@ -120,6 +127,13 @@ jobs:
       - name: Install pinned gopls
         if: matrix.integration
         run: go install golang.org/x/tools/gopls@${{ matrix.gopls }}
+      - name: macOS project routing releases watcher descriptors
+        if: runner.os == 'macOS' && matrix.integration
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          python3 scripts/check-macos-project-routing-fds.py \
+            --proxy "$PWD/gopls-mcp-proxy" --check-shrink --check-churn > test-results/project-routing-fds.json
       - name: Real gopls interoperability and proxy-owned content refresh
         if: matrix.integration
         env:

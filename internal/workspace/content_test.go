@@ -15,7 +15,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/fsnotify/fsnotify"
+	"github.com/fredgnr/gopls-mcp-proxy/internal/fsnotify"
 )
 
 func canonicalTempDir(t *testing.T) string {
