@@ -50,26 +50,57 @@ func TestWatchMultipleWrite(t *testing.T) {
 	w := newCollector(t)
 	w.collect(t)
 	tmp := t.TempDir()
+	path := join(tmp, "file")
+	// Inotify can coalesce identical events that have not been read yet.
+	// Separate writes by actual observation, not a scheduler-dependent sleep.
+	waitForWrites := func(want int) {
+		t.Helper()
+		deadline := time.NewTimer(5 * time.Second)
+		defer deadline.Stop()
+		tick := time.NewTicker(time.Millisecond)
+		defer tick.Stop()
+		for {
+			w.mu.Lock()
+			observed := append(Events(nil), w.e...)
+			w.mu.Unlock()
+			writes := 0
+			for _, event := range observed {
+				if event.Name == path && event.Has(Write) {
+					writes++
+				}
+			}
+			if writes >= want {
+				return
+			}
+			select {
+			case <-tick.C:
+			case <-deadline.C:
+				t.Fatalf("received %d writes, want %d before continuing; observed:\n%s", writes, want, observed)
+			}
+		}
+	}
 
 	echoAppend(t, "data", tmp, "file")
 	addWatch(t, w.w, tmp)
-	fp, err := os.OpenFile(join(tmp, "file"), os.O_RDWR, 0)
+	fp, err := os.OpenFile(path, os.O_RDWR, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer fp.Close()
 	if _, err := fp.Write([]byte("X")); err != nil {
 		t.Fatal(err)
 	}
 	if err := fp.Sync(); err != nil {
 		t.Fatal(err)
 	}
-	eventSeparator()
+	waitForWrites(1)
 	if _, err := fp.Write([]byte("Y")); err != nil {
 		t.Fatal(err)
 	}
 	if err := fp.Close(); err != nil {
 		t.Fatal(err)
 	}
+	waitForWrites(2)
 
 	cmpEvents(t, tmp, w.stop(t), newEvents(t, `
 		write  /file  # write X

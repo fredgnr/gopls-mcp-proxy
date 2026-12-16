@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -101,7 +102,17 @@ func TestProjectWatcherHandoffKeepsLatestCancelledSelection(t *testing.T) {
 		close(cStarted)
 		<-ctx.Done()
 	}}
-	bDir, cDir := t.TempDir(), t.TempDir()
+	bInput, cInput := t.TempDir(), t.TempDir()
+	// project_dir is canonicalized before Open; macOS temporary directories
+	// commonly reach the same directory through /var and /private/var.
+	bDir, err := filepath.EvalSymlinks(bInput)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cDir, err := filepath.EvalSymlinks(cInput)
+	if err != nil {
+		t.Fatal(err)
+	}
 	r.cfg.Projects = &ProjectConfig{DefaultDir: t.TempDir(), Open: func(dir string) (Tracker, *backend.Factory, error) {
 		switch dir {
 		case bDir:
@@ -113,7 +124,7 @@ func TestProjectWatcherHandoffKeepsLatestCancelledSelection(t *testing.T) {
 			return nil, nil, nil
 		}
 	}}
-	r.fromFront(projectTestRequest(t, 1, bDir))
+	r.fromFront(projectTestRequest(t, 1, bInput))
 	r.advance()
 	if r.tracker != b || r.watchStopAt.IsZero() || r.scanning || r.startFinished != nil {
 		t.Fatal("the first project-selection tick crossed watcher retirement")
@@ -129,7 +140,7 @@ func TestProjectWatcherHandoffKeepsLatestCancelledSelection(t *testing.T) {
 	// The event loop can accept cancellation and replace the pending target
 	// while the first Watch call is still performing its deferred cleanup.
 	r.fromFront([]byte(`{"jsonrpc":"2.0","method":"notifications/cancelled","params":{"requestId":1}}`))
-	r.fromFront(projectTestRequest(t, 2, cDir))
+	r.fromFront(projectTestRequest(t, 2, cInput))
 	r.advance()
 	if r.tracker != c || r.projectDir != cDir || r.watchDone != oldDone || r.watchStopAt != deadlineStart {
 		t.Fatal("cancelled selection lost the original watcher barrier or cleanup deadline")

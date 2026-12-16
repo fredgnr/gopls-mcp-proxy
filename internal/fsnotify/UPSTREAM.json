@@ -13,7 +13,8 @@
     "to": "github.com/fredgnr/gopls-mcp-proxy/internal/fsnotify/internal"
   },
   "functional_changes": [
-    "backend_kqueue.go"
+    "backend_kqueue.go",
+    "fsnotify_test.go"
   ],
   "patch_reference": {
     "issue": "https://github.com/fsnotify/fsnotify/issues/788",

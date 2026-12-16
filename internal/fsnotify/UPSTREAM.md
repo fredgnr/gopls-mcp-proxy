@@ -22,6 +22,14 @@ Compared with PR #789, the adaptation retains the v1.10.1 helper structure, make
 
 ## Tests
 
+The imported `TestWatchMultipleWrite` in `fsnotify_test.go` waits until the
+collector has actually observed each write. The upstream test used a fixed
+50 ms delay between writes, which allowed inotify to coalesce unread events
+when a busy runner had not scheduled the reader. The exact assertion of two
+write events is retained, and each observation has a five-second deadline.
+This is the only locally modified upstream test file; its original blob hash
+remains in `UPSTREAM.json` alongside the declared local delta.
+
 The added lifecycle tests are:
 
 - `TestKqueueCloseWaitsForOperations`: pauses a watch operation and verifies that both initial and concurrent Close wait; after release, reader exit, channel closure and descriptor closure are checked.
