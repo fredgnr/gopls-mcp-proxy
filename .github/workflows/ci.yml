@@ -72,6 +72,9 @@ jobs:
       - name: Test Homebrew release automation
         if: matrix.integration == false
         run: python3 -B -m unittest discover -s scripts/tests -p 'test_homebrew*.py' -v
+      - name: Test AGY compatibility evidence checks (no model calls)
+        if: matrix.integration == false
+        run: python3 -B -m unittest discover -s scripts/tests -p 'test_agy_compatibility.py' -v
       - name: Format
         shell: bash
         run: test -z "$(gofmt -l .)"

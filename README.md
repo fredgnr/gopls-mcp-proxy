@@ -332,6 +332,8 @@ GOPLS_INTEGRATION=1 GOPLS_EXPECTED_VERSION=v0.24.0 GOPLS_BIN="$(command -v gopls
 
 真实后端矩阵固定覆盖 gopls `v0.23.0` 与 `v0.24.0`。本地测试前将 `GOPLS_EXPECTED_VERSION` 设为所安装的其中一个版本。Codex 初始化测试样本来自上游源码、故障复现和本地 CLI 实测，覆盖两种刷新模式及符号增删改。实际连接的验收还需通过 Codex 调用工具。
 
+Antigravity CLI（`agy`）可在已登录的本机运行 `python3 scripts/check-agy-compatibility.py`，由真实 CLI 完成工具发现、空闲回收和同一会话的连续调用。脚本会构建当前代理代码并生成本地证据；认证受阻或没有实际工具调用时不会判为通过。参数、版本矩阵和当前实测边界见[AGY 本机验收说明](docs/changes/agy-cli-compatibility.md)。
+
 CI 分别执行组件 race 测试、必跑 raw 协议/刷新测试、真实 gopls 互通和二进制构建，保存 JSON 测试日志。Linux/macOS 及最低 Go 版本矩阵以当前提交的 Actions 结果为准；设计用例尚未覆盖的组合不会因某个组件测试通过就被记为通过。详见[验证范围](docs/validation.md)和[实现设计](docs/design.md)。
 
 每个 CI 测试、构建和发布 job 还会每 5 秒采集 runner 的 CPU、内存、磁盘和网络指标。运行结束后，在 Actions 的 Job Summary 查看曲线与步骤耗时，或下载保留 7 天的 `telemetry-*` artifact 中的 `metrics.json`。这些数据用于定位 CI 资源瓶颈；采集失败不改变测试结果。指标口径和使用方式见 [CI 性能监控](docs/ci-performance-monitoring.md)。

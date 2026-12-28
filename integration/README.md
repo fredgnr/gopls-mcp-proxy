@@ -188,3 +188,15 @@ side/path/reason、未创建替代进程、未派发工具，以及 settings 值
 `TestRealGoplsUnnegotiatedExtensionsRecovery` 使用同一合成请求，在两种刷新模式下复用
 真实 gopls 的工作区、搜索、诊断及文件增删改验收；它由现有 `^TestRealGopls` CI 选择器执行。
 历史 Codex CLI 实测与本轮通用扩展测试的证据范围见[修复说明](../docs/changes/codex-connection-lease.md)。
+
+## 真实 Antigravity CLI 本机验收
+
+`python3 scripts/check-agy-compatibility.py` 复用本机已登录的官方 `agy`，在临时工作区注册代理，
+由同一 CLI stream-json 会话完成真实 MCP 初始化、工具发现、20 秒空闲回收，以及两轮
+`go_workspace` / `go_search` / `go_diagnostics`。第二轮修改测试符号并引入确定的诊断，
+结果必须匹配新磁盘状态。证据包含客户端原始报文、代理生命周期日志和精确版本。
+
+脚本的证据判定单元测试在 CI 中运行；它们不调用模型，不代表真实 AGY 验收通过。
+当前云环境已验证官方 AGY 1.6.4 可启动，但认证阻止了真实 MCP 会话；实际兼容结论
+仍待已登录本机生成的 `summary.json`。运行选项和证据边界见
+[AGY 本机验收说明](../docs/changes/agy-cli-compatibility.md)。
