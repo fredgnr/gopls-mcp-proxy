@@ -2,7 +2,32 @@
 
 ## 当前状态
 
-真实 Antigravity CLI（命令名 `agy`）与 PR #19 的 MCP 兼容性仍待已登录本机的执行结果确认，当前不能记为通过。本说明与 `scripts/check-agy-compatibility.py` 配套，用于保存实际 CLI、代理和真实 gopls 的验证证据。
+真实 Antigravity CLI（命令名 `agy`）`1.6.4` 与 gopls `v0.23.0` 已完成用户本机验收，结果为通过。范围为 macOS arm64、提交 `b470d7974ea2ba6341fa306843f93e8baf11300d`、`per-call + on-demand (20s)` 和 eager 工具加载。真实 AGY 与 gopls `v0.24.0` 的组合仍待执行。本说明与 `scripts/check-agy-compatibility.py` 配套，按实际版本和测试范围记录结果。
+
+## 2026-12-28 本机结果
+
+用户提供了该脚本生成的 `summary.json`。复核确认摘要字段与已提交脚本的通过判据一致；本次收到的是摘要，未收到并重新读取原始 MCP 字节流或 AGY 日志。[整理后的验收记录](agy-cli-compatibility-20261228.json)保留原文件 SHA-256 和关键判定，省略本机绝对路径、账户工作区标识、PID、随机服务器后缀和 token 用量。
+
+| 项目 | 实测记录 |
+| --- | --- |
+| AGY / gopls | `1.6.4` / `v0.23.0` |
+| 系统 | macOS arm64；报告平台字符串为 `Darwin-25.2.0-arm64-arm-64bit-Mach-O` |
+| 工具链 | Go `1.25.0 darwin/arm64`，Python `3.14.6` |
+| 代码来源 | 干净 checkout `b470d7974ea2ba6341fa306843f93e8baf11300d`，由脚本从该 checkout 构建代理 |
+| 代理二进制 SHA-256 | `8fe1c71b20e26655b39536d5ad3a4c1a44eba9535c070297d4a7d7e2505ea128` |
+| MCP 版本 | 请求和协商结果均为 `2025-11-25` |
+| 初始化与目录 | 通过；实际目录包含 8 个 gopls 工具 |
+| 初次空闲回收 | `idle_timeout`，清理确认且进程已退出 |
+| 连续业务调用 | 同一 AGY 会话、同一代理连接，7 轮模型交互中实际执行 6 次工具调用 |
+| 每次调用的后端 | 六次业务调用分别使用 generation `3、5、7、9、11、13`，均有 `call_complete` 和进程退出记录 |
+| 磁盘结果 | 两轮工作区、搜索和诊断均通过；按脚本断言，第二轮已观察到新符号与预期未定义名称诊断 |
+| 最终清理 | AGY、代理、记录器退出码均为 0；无强制清理，无 I/O 错误 |
+
+这次握手两端都没有声明正式 `capabilities.extensions` 的扩展名称，`unnegotiated_extensions_present` 为 `false`。摘要将字段省略和空对象都记录为空集合，不能据此区分两者，也不能据此判断 `experimental` 或 `_meta` 是否存在。这个结果支持上述真实 AGY 使用路径的兼容性结论；未知扩展放行仍由专门的单元、raw 协议和真实 gopls 合成握手测试覆盖，不能计作 AGY 本次实测覆盖。
+
+摘要只列出业务调用所在的后端代次。中间代次的触发原因需要原始报文和代理日志才能确定；这里不把六次业务调用等同于整个会话只有六次后端启动。
+
+## 云环境准备记录
 
 2026-12-28 的准备验证使用官方 Antigravity CLI `1.6.4`，运行环境为 Linux 云执行环境；当时 PR #19 的代码为 `a6935d016fb052aaa5e8be9c6596c2a7e22cd2d2`。CLI 已按官方分发信息校验并运行，但该执行环境没有 AGY 登录状态：
 
@@ -13,7 +38,7 @@
 | Headless 会话 | 被认证要求阻断 | 尚未完成真实工具发现与调用 |
 | ACP `session/new` | 被认证要求阻断 | 尚未完成会话级 MCP 验证 |
 
-这些结果不构成代理兼容失败，也不构成通过。AGY 官方 [ACP 文档](https://antigravity.google/docs/ide/extensions/acp/#authentication)说明，无缓存凭据时会话请求会返回认证错误；[认证文档](https://antigravity.google/docs/install/?tab=cli)提供 `agy login --status` 和无浏览器环境的登录方式。本次改用用户已登录的本机执行脚本，不需要将用户的登录凭据复制到云执行环境。
+这些准备阶段结果不构成代理兼容失败，也不构成通过。AGY 官方 [ACP 文档](https://antigravity.google/docs/ide/extensions/acp/#authentication)说明，无缓存凭据时会话请求会返回认证错误；[认证文档](https://antigravity.google/docs/install/?tab=cli)提供 `agy login --status` 和无浏览器环境的登录方式。后续已由用户在登录完成的本机执行脚本，结果见上节；用户的登录凭据没有复制到云执行环境。
 
 CLI 帮助、MCP 配置列表、ACP `initialize` 的能力响应均不能代替后端 MCP `initialize`、`tools/list` 和 `tools/call` 的实际报文。已有 raw 协议测试、保存的初始化样本和真实 gopls 回归测试，也不代替真实 AGY CLI 验收。
 
@@ -102,7 +127,7 @@ AGY 的 [headless stream-json 模式](https://antigravity.google/docs/cli/headle
 
 | AGY CLI | gopls | 本次真实 CLI 结果 |
 | --- | --- | --- |
-| 运行时记录版本；云环境准备版本为 `1.6.4` | `v0.23.0` | 待本机执行 |
+| `1.6.4` | `v0.23.0` | 2026-12-28 用户本机通过；macOS arm64，clean `b470d797` |
 | 运行时记录版本；云环境准备版本为 `1.6.4` | `v0.24.0` | 待本机执行 |
 
 默认单后端运行只能证明实际提供的那个版本组合。完成两行矩阵需要对两个真实 gopls 二进制分别运行，不能把其中一个版本的结果推及另一个。AGY 与各后端实际协商的 MCP 版本应从报文读取，不能仅根据以往 Codex 测试推定。
@@ -125,4 +150,4 @@ AGY 的 [headless stream-json 模式](https://antigravity.google/docs/cli/headle
 
 若发生恢复拒绝，应保留诊断的 `reason`、`side`、`path`、`actual_type`，并与[当前扩展恢复规则](unnegotiated-extensions-recovery.md)核对。在当前支持的旧版初始化 profile 中，单边或名称无交集的正式 `capabilities.extensions` 声明不应单独阻止恢复；双方同名扩展仍需专门的恢复语义。`experimental`、`_meta`、重复键、替换后端初始化一致性等保护不因 AGY 验收而放宽。
 
-验收通过只覆盖报告中明确记录的 CLI、代理提交、gopls 版本及运行模式，不表示所有 AGY 版本、扩展状态或长期业务句柄都已验证。新增本机结果时，应保留本节云环境认证阻塞记录，并另列真实执行的日期、版本与结果。
+验收通过只覆盖报告中明确记录的 CLI、代理提交、gopls 版本及运行模式，不表示所有 AGY 版本、扩展状态或长期业务句柄都已验证。新增本机结果时，应保留前述云环境认证阻塞记录，并另列真实执行的日期、版本与结果。
