@@ -10,7 +10,7 @@ import (
 	"github.com/fredgnr/gopls-mcp-proxy/internal/wire"
 )
 
-func TestRecoveryEmptyClientExtensionsPreservesReportedCapabilities(t *testing.T) {
+func TestRecoveryClientExtensionsPreserveReportedCapabilities(t *testing.T) {
 	for _, versions := range []struct{ requested, negotiated string }{
 		{"2025-06-18", "2025-06-18"},
 		{"2025-11-25", "2025-06-18"},
@@ -19,10 +19,10 @@ func TestRecoveryEmptyClientExtensionsPreservesReportedCapabilities(t *testing.T
 		for _, extensions := range []struct{ name, field string }{
 			{"omitted", ""},
 			{"empty", `, "extensions" : { }`},
+			{"lease", `, "extensions" : { "codex/connection-lease" : { } }`},
 		} {
 			t.Run(versions.requested+"/"+versions.negotiated+"/"+extensions.name, func(t *testing.T) {
-				// These are the report's complete capabilities, including the
-				// auth-change marker fixed in v0.5.0. Keep the omitted control.
+				// Vary only extensions alongside the other Codex markers.
 				request := []byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":%q,"clientInfo":{"name":"gopls-readonly-verification","version":"1.0"},"capabilities":{"elicitation":{"form":{},"url":{}},"experimental":{"codex/auth-change":{}}%s}}}`, versions.requested, extensions.field))
 				response := []byte(fmt.Sprintf(`{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":%q,"serverInfo":{"name":"gopls","version":"v0.24.0"},"capabilities":{"tools":{}}}}`, versions.negotiated))
 				initialized := []byte(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
@@ -74,6 +74,13 @@ func TestRecoveryClientExtensionsRemainScopedAndFailClosed(t *testing.T) {
 	for _, tc := range []struct {
 		name, negotiated, side, value, path, reason, actualType string
 	}{
+		{"lease-state", "2025-06-18", "client", `{"codex/connection-lease":{"leaseId":"opaque"}}`, `params.capabilities.extensions["codex/connection-lease"].leaseId`, "nonempty_static_declaration", "string"},
+		{"lease-null", "2025-06-18", "client", `{"codex/connection-lease":null}`, `params.capabilities.extensions["codex/connection-lease"]`, "invalid_type", "null"},
+		{"lease-array", "2025-11-25", "client", `{"codex/connection-lease":[]}`, `params.capabilities.extensions["codex/connection-lease"]`, "invalid_type", "array"},
+		{"lease-duplicate", "2025-06-18", "client", `{"codex/connection-lease":{"leaseId":"opaque"},"codex/connection-lease":{}}`, "params", "duplicate_key", "object"},
+		{"lease-duplicate-server", "2025-06-18", "server", `{"codex/connection-lease":{},"codex/connection-lease":{}}`, "result", "duplicate_key", "object"},
+		{"lease-old-version", "2025-03-26", "client", `{"codex/connection-lease":{}}`, "params.capabilities.extensions", "no_recovery_rule", "object"},
+		{"lease-server", "2025-06-18", "server", `{"codex/connection-lease":{}}`, "result.capabilities.extensions", "no_recovery_rule", "object"},
 		{"unknown-extension", "2025-06-18", "client", `{"vendor/state":{}}`, `params.capabilities.extensions["vendor/state"]`, "nonempty_static_declaration", "object"},
 		{"experimental-marker-is-not-an-extension-rule", "2025-06-18", "client", `{"codex/auth-change":{}}`, `params.capabilities.extensions["codex/auth-change"]`, "nonempty_static_declaration", "object"},
 		{"november-nonempty", "2025-11-25", "client", `{"vendor/state":{"token":"opaque"}}`, `params.capabilities.extensions["vendor/state"]`, "nonempty_static_declaration", "object"},
@@ -108,5 +115,26 @@ func TestRecoveryClientExtensionsRemainScopedAndFailClosed(t *testing.T) {
 				t.Fatalf("unsupported extension recovered: %v", err)
 			}
 		})
+	}
+}
+
+func TestRecoveryRejectsLeaseOptInOnReplacement(t *testing.T) {
+	const request = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{"extensions":{"codex/connection-lease":{}}}}}`
+	const initial = `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{}}}`
+	const replacement = `{"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"extensions":{"codex/connection-lease":{}}}}}`
+	r := &Recovery{}
+	r.ObserveResponse(recoveryMessage(t, request), recoveryMessage(t, initial))
+	r.ObserveRequest(recoveryMessage(t, `{"jsonrpc":"2.0","method":"notifications/initialized"}`))
+	if err := r.Preflight(); err != nil {
+		t.Fatal(err)
+	}
+	err := r.Recover(context.Background(), func(context.Context, []byte) ([]byte, error) {
+		return []byte(replacement), nil
+	}, func(context.Context, []byte) error {
+		t.Fatal("initialized sent after replacement opted into leases")
+		return nil
+	}, recoveryNoNotify)
+	if !errors.Is(err, ErrReconnectRequired) {
+		t.Fatalf("replacement introduced server lease state: %v", err)
 	}
 }

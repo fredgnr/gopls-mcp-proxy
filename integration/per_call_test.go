@@ -97,6 +97,10 @@ func TestRawCodexRecoveryAcrossRefreshModes(t *testing.T) {
 	testRawInitializationRecoveryAcrossRefreshModes(t, codexInitializeParams)
 }
 
+func TestRawCodexConnectionLeaseRecoveryAcrossRefreshModes(t *testing.T) {
+	testRawInitializationRecoveryAcrossRefreshModes(t, codexLeaseInitializeParams)
+}
+
 func TestRawEmptyExtensionsRecoveryAcrossRefreshModes(t *testing.T) {
 	if omittedExtensionsInitializeParams == emptyExtensionsInitializeParams {
 		t.Fatal("report control did not omit extensions; update the fixture transformation")
@@ -179,6 +183,8 @@ func TestRawCodexAuthChangeRejectsStatefulDeclaration(t *testing.T) {
 
 func TestRawExtensionsRejectsUnsupportedDeclaration(t *testing.T) {
 	for _, tc := range []struct{ name, capabilities, path, reason, actualType string }{
+		{"lease_with_state", `{"extensions":{"codex/connection-lease":{"leaseId":"RECOVERY_TOKEN_MUST_NOT_LEAK"}}}`, `params.capabilities.extensions["codex/connection-lease"].leaseId`, "nonempty_static_declaration", "string"},
+		{"lease_with_unknown", `{"extensions":{"codex/connection-lease":{},"future/extension":{}}}`, `params.capabilities.extensions["future/extension"]`, "nonempty_static_declaration", "object"},
 		{"unknown_marker", `{"extensions":{"future/extension":{}}}`, `params.capabilities.extensions["future/extension"]`, "nonempty_static_declaration", "object"},
 		{"stateful", `{"extensions":{"future/extension":{"token":"RECOVERY_TOKEN_MUST_NOT_LEAK"}}}`, `params.capabilities.extensions["future/extension"]`, "nonempty_static_declaration", "object"},
 		{"null", `{"extensions":null}`, "params.capabilities.extensions", "invalid_type", "null"},

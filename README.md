@@ -264,7 +264,9 @@ gopls-mcp-proxy \
 
 `codex/auth-change` 的客户端空标记 `experimental: {"codex/auth-change": {}}` 可以原样恢复。非空内部对象、错误类型、其他未知实验扩展，以及服务端声明的同名能力仍不能恢复。服务端声明会启用额外的认证变更通知，需要独立的状态恢复机制，不能只重放初始化。[此次故障的根因、兼容边界与验证方法](docs/changes/codex-auth-change-recovery.md)包含上游源码依据。
 
-协商版本为 `2025-06-18` 或 `2025-11-25` 时，客户端的 `capabilities.extensions: {}` 也允许原样恢复：空映射没有声明具体扩展，因此不增加需要重建的扩展状态。这是一条显式的客户端兼容规则；字段省略与空对象都可恢复，但不会互相改写。当前没有支持的非空 `extensions` 声明；任何扩展键、`null`、数组及其他错误类型仍拒绝恢复，服务端声明及其他版本的规则不变。详见[空 extensions 修复说明](docs/changes/empty-extensions-recovery.md)。
+协商版本为 `2025-06-18` 或 `2025-11-25` 时，客户端可以省略 `capabilities.extensions`、发送[空对象](docs/changes/empty-extensions-recovery.md)，或发送 `{"codex/connection-lease":{}}`。代理在恢复时保留原始声明。Codex 回退到旧版握手时也会发送这个空标记，它只表示客户端支持连接租约，不含租约 ID。
+
+租约标记内部有字段、类型错误、包含其他扩展键或服务端声明了 `extensions` 时，代理仍会拒绝恢复。初始化请求的 `params` 和响应的 `result` 内出现重复键也会拒绝恢复，避免空标记掩盖同名的带状态声明。详见[Codex 连接租约的恢复边界与验证记录](docs/changes/codex-connection-lease.md)。
 
 收到后端成功握手后，会在 stderr 记录初始化声明的恢复资格，包含 `requested_version`、`negotiated_version`、`recoverable`；拒绝时另有 `side`、`path`、`reason`、`actual_type`，不记录完整初始化报文或被拒绝的字段值。恢复资格仅说明初始化声明可重建，后续状态与候选后端仍需通过一致性检查。已知不可恢复状态会在启动替代后端前拒绝。
 
@@ -328,7 +330,7 @@ GOPLS_INTEGRATION=1 GOPLS_EXPECTED_VERSION=v0.24.0 GOPLS_BIN="$(command -v gopls
 
 独立后端只在启动时读取一次输入，用同 PID 的负向对照证明它不会自行刷新，再验证相同代理进程/前端连接内的后端换代。真实 gopls 测试执行 protobuf `v1.34.2 → v1.35.2 → v1.36.6`，并要求内容编辑也由代理重建。
 
-真实后端矩阵固定覆盖 gopls `v0.23.0` 与 `v0.24.0`。本地测试前将 `GOPLS_EXPECTED_VERSION` 设为所安装的其中一个版本。Codex 初始化 fixture 根据上游实现与故障复现重建，覆盖两种刷新模式及符号增删改；它不代替用户实际 Codex 连接的最终验收。
+真实后端矩阵固定覆盖 gopls `v0.23.0` 与 `v0.24.0`。本地测试前将 `GOPLS_EXPECTED_VERSION` 设为所安装的其中一个版本。Codex 初始化测试样本来自上游源码、故障复现和本地 CLI 实测，覆盖两种刷新模式及符号增删改。实际连接的验收还需通过 Codex 调用工具。
 
 CI 分别执行组件 race 测试、必跑 raw 协议/刷新测试、真实 gopls 互通和二进制构建，保存 JSON 测试日志。Linux/macOS 及最低 Go 版本矩阵以当前提交的 Actions 结果为准；设计用例尚未覆盖的组合不会因某个组件测试通过就被记为通过。详见[验证范围](docs/validation.md)和[实现设计](docs/design.md)。
 

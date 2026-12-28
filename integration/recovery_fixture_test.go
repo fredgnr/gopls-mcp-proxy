@@ -33,6 +33,14 @@ var emptyExtensionsInitializeParams = strings.TrimSpace(emptyExtensionsInitializ
 // The report's control differs only by omission of the empty extensions map.
 var omittedExtensionsInitializeParams = strings.Replace(emptyExtensionsInitializeParams, `,"extensions":{}`, "", 1)
 
+// Captured from Codex CLI 0.180.0 on a local test module after server/discover
+// fell back to initialize. The marker advertises support, with no lease ID.
+//
+//go:embed testdata/codex-0.180.0-initialize.json
+var codexLeaseInitializeFixture string
+
+var codexLeaseInitializeParams = strings.TrimSpace(codexLeaseInitializeFixture)
+
 func expectedGoplsVersion(t *testing.T) string {
 	t.Helper()
 	version := os.Getenv("GOPLS_EXPECTED_VERSION")

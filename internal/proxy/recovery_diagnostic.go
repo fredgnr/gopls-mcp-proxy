@@ -74,6 +74,12 @@ func recoveryInitializeDiagnostic(request, response []byte) RecoveryDiagnostic {
 			d.reject(side.name, side.field, "missing_required_field", "missing")
 			return d
 		}
+		// Map decoding would let a duplicate empty marker hide a stateful
+		// declaration in the original bytes replayed to a new backend.
+		if checkRecoveryJSONKeys(object) != nil {
+			d.reject(side.name, side.field, "duplicate_key", recoveryJSONType(object))
+			return d
+		}
 		allowed := []string{"protocolVersion", "capabilities", side.info, "_meta"}
 		if side.name == "server" {
 			allowed = append(allowed, "instructions")
@@ -179,7 +185,8 @@ func (shape recoveryCapabilityFields) diagnose(raw []byte, side, path string, d 
 		child, exists := shape[key]
 		if !exists {
 			reason := "no_recovery_rule"
-			if len(shape) == 0 {
+			// Keep the existing diagnostic for unrecognized extension keys.
+			if len(shape) == 0 || path == "params.capabilities.extensions" {
 				reason = "nonempty_static_declaration"
 			}
 			return d.reject(side, recoveryFieldPath(path, key), reason, recoveryJSONType(object[key]))
