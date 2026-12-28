@@ -160,9 +160,46 @@ Codex 连接的完整抓包。
 `TestRawEmptyExtensionsRecoveryAcrossRefreshModes` 对照仅省略 `extensions` 的请求与
 空对象请求，在 `per-call` / `on-change` 两种模式下验证：初始转发和每次恢复后的参数
 字节一致，连续工具调用正常，文件变化触发必要的进程替换，旧进程退出，且没有业务重放。
-`TestRawExtensionsRejectsUnsupportedDeclaration` 确认未知非空扩展（即使其值为 `{}`）、
-带状态的扩展和 `null` 不会因空对象兼容规则而被放行；拒绝仍发生在原定阶段，且不泄露值。
+`TestRawExtensionsRejectsMalformedDeclaration` 确认错误的容器或 settings 类型，以及
+重复键仍会阻止恢复；拒绝仍发生在原定阶段，且错误和日志不泄露 settings 值。
 
 `TestRealGoplsEmptyExtensionsRecovery` 使用报告输入，在两种模式下复用真实后端验收，
 连续执行 `go_workspace`、`go_file_context`、`go_diagnostics`，再验证文件增删改后的
 搜索与诊断。现有 Linux/macOS、gopls v0.23.0/v0.24.0 CI 矩阵及执行门禁包含这些用例。
+
+## 未协商扩展的通用恢复回归
+
+`testdata/unnegotiated-extensions-initialize.json` 是合成请求，组合 Codex 空标记、
+未知扩展名称和非空 settings，包含嵌套对象、数组、中文、null 和大整数。
+它用于验证通用兼容规则，不是任何 agent 的实测握手记录。
+
+`TestRawUnnegotiatedExtensionsRecoveryAcrossRefreshModes` 覆盖客户端单边声明、
+服务端空映射、服务端单边声明和两端扩展名称不相交。在 `per-call` / `on-change`
+下检查初始化参数字节保留、连续工具调用、输入变化后的进程替换、旧进程退出及无业务重放。
+服务端声明由测试后端的 `--server-extensions` 参数配置，生产后端没有对应开关。
+`TestRawOnDemandUnnegotiatedExtensions` 进一步验证 discovery 回退、空闲回收和连续两次唤醒。
+
+`TestRawExtensionsRejectsSharedDeclaration` 验证双方同名扩展仍需要明确的恢复规则，
+无论双方 settings 为空、非空或内容不同，均报告 `unsupported_extension_recovery`；
+`per-call` 在初始化交付前拒绝，`on-change` 在需要刷新时拒绝。用例核对错误与日志中的
+side/path/reason、未创建替代进程、未派发工具，以及 settings 值未泄露。
+`TestRawExtensionsRejectsMalformedServerDeclaration` 覆盖服务端 settings 类型错误。
+
+`TestRealGoplsUnnegotiatedExtensionsRecovery` 使用同一合成请求，在两种刷新模式下复用
+真实 gopls 的工作区、搜索、诊断及文件增删改验收；它由现有 `^TestRealGopls` CI 选择器执行。
+历史 Codex CLI 实测与本轮通用扩展测试的证据范围见[修复说明](../docs/changes/codex-connection-lease.md)。
+
+## 真实 Antigravity CLI 本机验收
+
+`python3 scripts/check-agy-compatibility.py` 复用本机已登录的官方 `agy`，在临时工作区注册代理，
+由同一 CLI stream-json 会话完成真实 MCP 初始化、工具发现、20 秒空闲回收，以及两轮
+`go_workspace` / `go_search` / `go_diagnostics`。第二轮修改测试符号并引入确定的诊断，
+结果必须匹配新磁盘状态。证据包含客户端原始报文、代理生命周期日志和精确版本。
+
+脚本的证据判定单元测试在 CI 中运行；它们不调用模型，不代表真实 AGY 验收通过。
+2026-12-28 用户提交的本机 `summary.json` 已通过复核：AGY 1.6.4 + gopls v0.23.0，
+macOS arm64，干净提交 `b470d797`，同一会话完成空闲回收和六次实际调用。
+协商协议为 `2025-11-25`，两端均未声明正式扩展名称，因此本次真实 CLI 结果没有覆盖
+未知扩展放行。AGY + gopls v0.24.0 仍待本机执行；云环境认证阻塞记录保留。
+本次复核依据用户提供的摘要，未重新读取本机原始报文。运行选项和证据边界见
+[AGY 本机验收说明](../docs/changes/agy-cli-compatibility.md)。

@@ -74,6 +74,12 @@ func recoveryInitializeDiagnostic(request, response []byte) RecoveryDiagnostic {
 			d.reject(side.name, side.field, "missing_required_field", "missing")
 			return d
 		}
+		// Map decoding would let a duplicate empty marker hide a stateful
+		// declaration in the original bytes replayed to a new backend.
+		if checkRecoveryJSONKeys(object) != nil {
+			d.reject(side.name, side.field, "duplicate_key", recoveryJSONType(object))
+			return d
+		}
 		allowed := []string{"protocolVersion", "capabilities", side.info, "_meta"}
 		if side.name == "server" {
 			allowed = append(allowed, "instructions")
@@ -104,6 +110,7 @@ func recoveryInitializeDiagnostic(request, response []byte) RecoveryDiagnostic {
 		d.reject("server", "result.protocolVersion", "unsupported_protocol_version", "string")
 		return d
 	}
+	var clientExtensions, serverExtensions map[string]json.RawMessage
 	for _, side := range []struct {
 		raw    []byte
 		name   string
@@ -111,7 +118,26 @@ func recoveryInitializeDiagnostic(request, response []byte) RecoveryDiagnostic {
 		server bool
 	}{{request, "client", "params", false}, {response, "server", "result", true}} {
 		capabilities, exists := wire.Get(side.raw, side.field, "capabilities")
-		if exists && !recoveryCapabilityShape(d.NegotiatedVersion, side.server).diagnose(capabilities, side.name, side.field+".capabilities", &d) {
+		if !exists {
+			continue
+		}
+		extensions, ok := recoveryCapabilityShape(d.NegotiatedVersion, side.server).diagnoseCapabilities(capabilities, side.name, side.field+".capabilities", &d)
+		if !ok {
+			return d
+		}
+		if side.server {
+			serverExtensions = extensions
+		} else {
+			clientExtensions = extensions
+		}
+	}
+	// A declaration absent from the peer's capabilities is unsupported and
+	// falls back to core behavior. Shared names may enable extension state;
+	// neither empty settings nor differing settings prove they are inactive.
+	// No extension currently has a rule for restoring that state here.
+	for _, name := range sortedRecoveryKeys(clientExtensions) {
+		if _, shared := serverExtensions[name]; shared {
+			d.reject("server", recoveryFieldPath("result.capabilities.extensions", name), "unsupported_extension_recovery", "object")
 			return d
 		}
 	}
@@ -163,6 +189,38 @@ func (d *RecoveryDiagnostic) implementationInfo(raw []byte, side, path string) b
 	return true
 }
 
+// diagnoseCapabilities separates formal extension negotiation from the core
+// recovery shape. Only this temporary decoded map is changed; the saved and
+// forwarded initialization bytes retain every declaration and settings value.
+// This rule intentionally does not apply to experimental or arbitrary _meta.
+func (shape recoveryCapabilityFields) diagnoseCapabilities(raw []byte, side, path string, d *RecoveryDiagnostic) (map[string]json.RawMessage, bool) {
+	var capabilities map[string]json.RawMessage
+	if json.Unmarshal(raw, &capabilities) != nil || capabilities == nil {
+		return nil, d.reject(side, path, "invalid_type", recoveryJSONType(raw))
+	}
+	extensionsRaw, present := capabilities["extensions"]
+	delete(capabilities, "extensions")
+	if !shape.diagnoseFields(capabilities, side, path, d) {
+		return nil, false
+	}
+	if !present {
+		return nil, true
+	}
+	extensionsPath := path + ".extensions"
+	var extensions map[string]json.RawMessage
+	if json.Unmarshal(extensionsRaw, &extensions) != nil || extensions == nil {
+		return nil, d.reject(side, extensionsPath, "invalid_type", recoveryJSONType(extensionsRaw))
+	}
+	for _, name := range sortedRecoveryKeys(extensions) {
+		// Each extension defines its own settings schema. An object can carry
+		// arbitrary configuration without implying an active session or lease.
+		if kind := recoveryJSONType(extensions[name]); kind != "object" {
+			return nil, d.reject(side, recoveryFieldPath(extensionsPath, name), "invalid_type", kind)
+		}
+	}
+	return extensions, true
+}
+
 func (shape recoveryCapabilityFields) diagnose(raw []byte, side, path string, d *RecoveryDiagnostic) bool {
 	if shape == nil { // The only primitive capability members are booleans.
 		trimmed := bytes.TrimSpace(raw)
@@ -175,6 +233,10 @@ func (shape recoveryCapabilityFields) diagnose(raw []byte, side, path string, d 
 	if json.Unmarshal(raw, &object) != nil || object == nil {
 		return d.reject(side, path, "invalid_type", recoveryJSONType(raw))
 	}
+	return shape.diagnoseFields(object, side, path, d)
+}
+
+func (shape recoveryCapabilityFields) diagnoseFields(object map[string]json.RawMessage, side, path string, d *RecoveryDiagnostic) bool {
 	for _, key := range sortedRecoveryKeys(object) {
 		child, exists := shape[key]
 		if !exists {

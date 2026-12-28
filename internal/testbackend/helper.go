@@ -48,6 +48,15 @@ func Run(in io.Reader, out io.Writer, cfg Config) error {
 	}
 	cwd, _ := os.Getwd()
 	snap := Snapshot{Boot: hex.EncodeToString(random[:]), PID: os.Getpid(), Inputs: map[string]*string{}, Args: cfg.Args, CWD: cwd, Environment: map[string]string{}}
+	var serverExtensions json.RawMessage
+	for _, arg := range cfg.Args {
+		if raw, ok := strings.CutPrefix(arg, "--server-extensions="); ok {
+			if !json.Valid([]byte(raw)) {
+				return fmt.Errorf("invalid fixture server extensions JSON")
+			}
+			serverExtensions = json.RawMessage(raw)
+		}
+	}
 	for _, key := range []string{"PATH", "GOWORK", "GOENV", "FIXTURE_CUSTOM_ENV"} {
 		snap.Environment[key] = os.Getenv(key)
 	}
@@ -141,7 +150,11 @@ func Run(in io.Reader, out io.Writer, cfg Config) error {
 					ProtocolVersion string `json:"protocolVersion"`
 				}
 				_ = json.Unmarshal(msg.Params, &params)
-				response = result(msg.ID, map[string]any{"protocolVersion": params.ProtocolVersion, "serverInfo": map[string]string{"name": "raw-snapshot-fixture", "version": "1"}, "capabilities": map[string]any{"tools": map[string]bool{"listChanged": true}, "resources": map[string]bool{"subscribe": true, "listChanged": true}, "logging": map[string]any{}}, "instructions": "Fixture reads inputs only at boot."})
+				capabilities := map[string]any{"tools": map[string]bool{"listChanged": true}, "resources": map[string]bool{"subscribe": true, "listChanged": true}, "logging": map[string]any{}}
+				if serverExtensions != nil {
+					capabilities["extensions"] = serverExtensions
+				}
+				response = result(msg.ID, map[string]any{"protocolVersion": params.ProtocolVersion, "serverInfo": map[string]string{"name": "raw-snapshot-fixture", "version": "1"}, "capabilities": capabilities, "instructions": "Fixture reads inputs only at boot."})
 				if slices.Contains(cfg.Args, "--project-routing-fixture") && !slices.Contains(cfg.Args, "--directory-list-changed") {
 					response = []byte(strings.Replace(string(response), `"tools":{"listChanged":true}`, `"tools":{"listChanged":false}`, 1))
 				}

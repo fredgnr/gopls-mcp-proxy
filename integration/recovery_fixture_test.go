@@ -33,6 +33,22 @@ var emptyExtensionsInitializeParams = strings.TrimSpace(emptyExtensionsInitializ
 // The report's control differs only by omission of the empty extensions map.
 var omittedExtensionsInitializeParams = strings.Replace(emptyExtensionsInitializeParams, `,"extensions":{}`, "", 1)
 
+// Captured from Codex CLI 0.180.0 on a local test module after server/discover
+// fell back to initialize. The marker advertises support, with no lease ID.
+//
+//go:embed testdata/codex-0.180.0-initialize.json
+var codexLeaseInitializeFixture string
+
+var codexLeaseInitializeParams = strings.TrimSpace(codexLeaseInitializeFixture)
+
+// Synthetic client declarations exercise unknown names and nonempty settings,
+// including a large integer. This is not a capture from a particular agent.
+//
+//go:embed testdata/unnegotiated-extensions-initialize.json
+var unnegotiatedExtensionsInitializeFixture string
+
+var unnegotiatedExtensionsInitializeParams = strings.TrimSpace(unnegotiatedExtensionsInitializeFixture)
+
 func expectedGoplsVersion(t *testing.T) string {
 	t.Helper()
 	version := os.Getenv("GOPLS_EXPECTED_VERSION")
@@ -66,6 +82,9 @@ func requireRecoverableInitialization(t *testing.T, logPath string) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if bytes.Contains(logs, []byte("RECOVERY_TOKEN_MUST_NOT_LEAK")) {
+		t.Fatal("initialization eligibility log leaked an extension setting")
+	}
 	found := false
 	for _, line := range bytes.Split(logs, []byte{'\n'}) {
 		var event struct {
@@ -74,7 +93,7 @@ func requireRecoverableInitialization(t *testing.T, logPath string) {
 		}
 		if json.Unmarshal(line, &event) == nil && event.Message == "initialization recovery eligibility" {
 			if event.Recoverable == nil || !*event.Recoverable {
-				t.Fatalf("known Codex initialization rejected: %s", line)
+				t.Fatalf("recoverable initialization rejected: %s", line)
 			}
 			found = true
 		}

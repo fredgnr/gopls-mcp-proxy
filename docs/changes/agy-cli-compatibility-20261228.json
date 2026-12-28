@@ -1,0 +1,178 @@
+{
+  "record_schema_version": 1,
+  "evidence_type": "user_supplied_harness_summary",
+  "source_filename": "summary.json",
+  "source_sha256": "17a3babfebef1f9f4c4cf29ff45df8c887044ba6b5f4f358b548da7486f9aaf0",
+  "review_scope": "Summary consistency checked against the committed harness. Raw MCP streams and local CLI logs were not supplied or independently re-read.",
+  "omitted_fields": [
+    "absolute local paths and account workspace identifiers",
+    "operating-system process IDs",
+    "random MCP server suffix",
+    "per-turn token usage"
+  ],
+  "status": "passed",
+  "tested_checkout_commit": "b470d7974ea2ba6341fa306843f93e8baf11300d",
+  "checkout_dirty": false,
+  "proxy_source": "built from this checkout",
+  "proxy_sha256": "8fe1c71b20e26655b39536d5ad3a4c1a44eba9535c070297d4a7d7e2505ea128",
+  "proxy_version": "gopls-mcp-proxy dev (commit unknown)",
+  "platform": "Darwin-25.2.0-arm64-arm-64bit-Mach-O",
+  "python_version": "3.14.6",
+  "go_version": "go version go1.25.0 darwin/arm64",
+  "agy_version": "1.6.4",
+  "gopls_version": "golang.org/x/tools/gopls v0.23.0",
+  "mode": "per-call + on-demand (20s), eager tool loading",
+  "authentication_status_exit_code": 0,
+  "started_at": "2026-12-28T09:50:53.553957+00:00",
+  "finished_at": "2026-12-28T09:52:46.573323+00:00",
+  "protocol": {
+    "requested": "2025-11-25",
+    "negotiated": "2025-11-25",
+    "client_extension_names": [],
+    "server_extension_names": [],
+    "client_extension_value_types": {},
+    "server_extension_value_types": {},
+    "shared_extension_names": [],
+    "unnegotiated_extensions_present": false
+  },
+  "checks": [
+    {
+      "name": "real_mcp_initialization_and_catalogue",
+      "status": "passed",
+      "tool_names": [
+        "go_diagnostics",
+        "go_file_context",
+        "go_package_api",
+        "go_rename_symbol",
+        "go_search",
+        "go_symbol_references",
+        "go_vulncheck",
+        "go_workspace"
+      ]
+    },
+    {
+      "name": "idle_recovery_boundary",
+      "status": "passed",
+      "boot_id": 1,
+      "reason": "idle_timeout",
+      "cleanup_confirmed": true,
+      "process_exited": true
+    },
+    {
+      "name": "round_1_go_workspace",
+      "status": "passed",
+      "generation": 3,
+      "boot_id": 3,
+      "reason": "call_complete",
+      "cleanup_confirmed": true,
+      "process_exited": true
+    },
+    {
+      "name": "round_1_go_search",
+      "status": "passed",
+      "generation": 5,
+      "boot_id": 5,
+      "reason": "call_complete",
+      "cleanup_confirmed": true,
+      "process_exited": true
+    },
+    {
+      "name": "round_1_go_diagnostics",
+      "status": "passed",
+      "generation": 7,
+      "boot_id": 7,
+      "reason": "call_complete",
+      "cleanup_confirmed": true,
+      "process_exited": true
+    },
+    {
+      "name": "round_2_go_workspace",
+      "status": "passed",
+      "generation": 9,
+      "boot_id": 9,
+      "reason": "call_complete",
+      "cleanup_confirmed": true,
+      "process_exited": true
+    },
+    {
+      "name": "round_2_go_search",
+      "status": "passed",
+      "generation": 11,
+      "boot_id": 11,
+      "reason": "call_complete",
+      "cleanup_confirmed": true,
+      "process_exited": true
+    },
+    {
+      "name": "round_2_go_diagnostics",
+      "status": "passed",
+      "generation": 13,
+      "boot_id": 13,
+      "reason": "call_complete",
+      "cleanup_confirmed": true,
+      "process_exited": true
+    }
+  ],
+  "same_conversation": true,
+  "same_proxy_connection": true,
+  "actual_tool_calls": 6,
+  "observed_cli_tool_names": [
+    "mcp_<test-server>_go_diagnostics",
+    "mcp_<test-server>_go_search",
+    "mcp_<test-server>_go_workspace"
+  ],
+  "turns": [
+    {
+      "status": "SUCCESS",
+      "num_turns": 1,
+      "duration_seconds": 7.8712990000000005
+    },
+    {
+      "status": "SUCCESS",
+      "num_turns": 2,
+      "duration_seconds": 38.36141
+    },
+    {
+      "status": "SUCCESS",
+      "num_turns": 3,
+      "duration_seconds": 52.225812
+    },
+    {
+      "status": "SUCCESS",
+      "num_turns": 4,
+      "duration_seconds": 65.648082
+    },
+    {
+      "status": "SUCCESS",
+      "num_turns": 5,
+      "duration_seconds": 79.64036
+    },
+    {
+      "status": "SUCCESS",
+      "num_turns": 6,
+      "duration_seconds": 91.353116
+    },
+    {
+      "status": "SUCCESS",
+      "num_turns": 7,
+      "duration_seconds": 105.227485
+    }
+  ],
+  "session_cleanup": {
+    "exit_code": 0,
+    "forced_cleanup": false
+  },
+  "recorder_cleanup": {
+    "child_returncode": 0,
+    "wrapper_exit_code": 0,
+    "received_signal": null,
+    "shutdown_reason": null,
+    "forced_cleanup": false,
+    "io_errors": []
+  },
+  "coverage_limits": [
+    "Only gopls v0.23.0 was run with the real AGY CLI in this report.",
+    "No extension names were declared by either peer; this run does not independently cover unknown-extension recovery.",
+    "Only per-call + on-demand with eager tool loading is covered."
+  ]
+}
