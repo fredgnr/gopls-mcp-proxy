@@ -160,9 +160,31 @@ Codex 连接的完整抓包。
 `TestRawEmptyExtensionsRecoveryAcrossRefreshModes` 对照仅省略 `extensions` 的请求与
 空对象请求，在 `per-call` / `on-change` 两种模式下验证：初始转发和每次恢复后的参数
 字节一致，连续工具调用正常，文件变化触发必要的进程替换，旧进程退出，且没有业务重放。
-`TestRawExtensionsRejectsUnsupportedDeclaration` 确认未知非空扩展（即使其值为 `{}`）、
-带状态的扩展和 `null` 不会因空对象兼容规则而被放行；拒绝仍发生在原定阶段，且不泄露值。
+`TestRawExtensionsRejectsMalformedDeclaration` 确认错误的容器或 settings 类型，以及
+重复键仍会阻止恢复；拒绝仍发生在原定阶段，且错误和日志不泄露 settings 值。
 
 `TestRealGoplsEmptyExtensionsRecovery` 使用报告输入，在两种模式下复用真实后端验收，
 连续执行 `go_workspace`、`go_file_context`、`go_diagnostics`，再验证文件增删改后的
 搜索与诊断。现有 Linux/macOS、gopls v0.23.0/v0.24.0 CI 矩阵及执行门禁包含这些用例。
+
+## 未协商扩展的通用恢复回归
+
+`testdata/unnegotiated-extensions-initialize.json` 是合成请求，组合 Codex 空标记、
+未知扩展名称和非空 settings，包含嵌套对象、数组、中文、null 和大整数。
+它用于验证通用兼容规则，不是任何 agent 的实测握手记录。
+
+`TestRawUnnegotiatedExtensionsRecoveryAcrossRefreshModes` 覆盖客户端单边声明、
+服务端空映射、服务端单边声明和两端扩展名称不相交。在 `per-call` / `on-change`
+下检查初始化参数字节保留、连续工具调用、输入变化后的进程替换、旧进程退出及无业务重放。
+服务端声明由测试后端的 `--server-extensions` 参数配置，生产后端没有对应开关。
+`TestRawOnDemandUnnegotiatedExtensions` 进一步验证 discovery 回退、空闲回收和连续两次唤醒。
+
+`TestRawExtensionsRejectsSharedDeclaration` 验证双方同名扩展仍需要明确的恢复规则，
+无论双方 settings 为空、非空或内容不同，均报告 `unsupported_extension_recovery`；
+`per-call` 在初始化交付前拒绝，`on-change` 在需要刷新时拒绝。用例核对错误与日志中的
+side/path/reason、未创建替代进程、未派发工具，以及 settings 值未泄露。
+`TestRawExtensionsRejectsMalformedServerDeclaration` 覆盖服务端 settings 类型错误。
+
+`TestRealGoplsUnnegotiatedExtensionsRecovery` 使用同一合成请求，在两种刷新模式下复用
+真实 gopls 的工作区、搜索、诊断及文件增删改验收；它由现有 `^TestRealGopls` CI 选择器执行。
+历史 Codex CLI 实测与本轮通用扩展测试的证据范围见[修复说明](../docs/changes/codex-connection-lease.md)。

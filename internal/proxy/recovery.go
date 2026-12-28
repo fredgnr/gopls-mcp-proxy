@@ -430,11 +430,13 @@ func legacyRecoveryRevision(revision string) bool {
 	return false
 }
 
-// These are recovery allowlists, not validators of normal traffic. Unknown
-// capabilities remain byte-preserving on the initial exchange, but cannot be
-// presumed safe to replay as session state. Known opaque capability objects
-// have no defined nested fields and therefore require an empty object here.
-// Shapes follow the versioned official schema.ts Client/ServerCapabilities.
+// These are core recovery allowlists, not validators of normal traffic.
+// Unknown capabilities remain byte-preserving on the initial exchange, but
+// cannot be presumed safe to replay as session state. Formal extensions are
+// assessed jointly by recoveryInitializeDiagnostic instead: declarations not
+// supported by the peer do not enable extension behavior. Other opaque core
+// capability objects require an empty object here. Shapes follow the versioned
+// official schema.ts Client/ServerCapabilities.
 type recoveryCapabilityFields map[string]recoveryCapabilityFields
 
 func recoveryCapabilityShape(revision string, server bool) recoveryCapabilityFields {
@@ -458,10 +460,6 @@ func recoveryCapabilityShape(revision string, server bool) recoveryCapabilityFie
 		shape["roots"] = recoveryCapabilityFields{"listChanged": nil}
 		shape["sampling"] = empty
 		if revision == "2025-06-18" || revision == "2025-11-25" {
-			// Codex also sends its empty lease marker on legacy fallback.
-			// It carries no lease ID. Server opt-in would require restoring
-			// per-chat leases, so server extensions remain unsupported.
-			shape["extensions"] = recoveryCapabilityFields{"codex/connection-lease": empty}
 			// Known static form/url declarations are also sent with June
 			// negotiation (for example by Codex). Replaying them verbatim
 			// does not upgrade the session or restore an elicitation call.

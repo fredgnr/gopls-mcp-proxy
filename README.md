@@ -250,7 +250,7 @@ gopls-mcp-proxy \
 |---|---|---|
 | `2024-11-05`、`2025-03-26`、`2025-06-18`、`2025-11-25` | 原生初始化、普通请求、通知、反向请求；batch 仅在 `2025-03-26` 启用 | 重建确认成功的标准初始化、日志级别及资源订阅；初始化约定和目录必须满足恢复检查 |
 | `2026-07-28` | 保留每次请求的版本、能力、身份 metadata；转发 MRTR 和长期订阅 | 不强制 initialize/discover；长期订阅按协议结束，由客户端重新建立；不自动发起 MRTR 下一轮 |
-| 未知修订或未知初始化状态扩展 | `on-change` 保留合法原始消息；`per-call` 在初始化时拒绝已知不可恢复声明 | 没有明确恢复规则时关闭连接并要求重连 |
+| 未知修订，或没有恢复规则的初始化状态 | `on-change` 保留合法原始消息；`per-call` 在初始化时拒绝已知不可恢复声明 | 没有明确恢复规则时关闭连接并要求重连 |
 
 表中描述已实现的 profile 和恢复策略，不代表任意客户端、任意后端或全部验收组合均通过。五修订 fixture 与真实 gopls 是两类独立证据；现代 fixture 通过不表示真实 gopls 支持现代协议。
 
@@ -264,9 +264,9 @@ gopls-mcp-proxy \
 
 `codex/auth-change` 的客户端空标记 `experimental: {"codex/auth-change": {}}` 可以原样恢复。非空内部对象、错误类型、其他未知实验扩展，以及服务端声明的同名能力仍不能恢复。服务端声明会启用额外的认证变更通知，需要独立的状态恢复机制，不能只重放初始化。[此次故障的根因、兼容边界与验证方法](docs/changes/codex-auth-change-recovery.md)包含上游源码依据。
 
-协商版本为 `2025-06-18` 或 `2025-11-25` 时，客户端可以省略 `capabilities.extensions`、发送[空对象](docs/changes/empty-extensions-recovery.md)，或发送 `{"codex/connection-lease":{}}`。代理在恢复时保留原始声明。Codex 回退到旧版握手时也会发送这个空标记，它只表示客户端支持连接租约，不含租约 ID。
+上述四个使用 `initialize` 的版本均按客户端和服务端的实际声明共同评估 `capabilities.extensions`。该字段及每个扩展的设置值必须是对象；省略、空映射、仅单边声明，或双方声明的扩展名称没有交集时，不阻止初始化恢复。设置对象可以非空，代理不解释其中内容，首次握手和恢复时都原样保留。因此新的 agent 扩展无需逐个加入客户端名称白名单，`codex/connection-lease` 也使用这一通用规则。
 
-租约标记内部有字段、类型错误、包含其他扩展键或服务端声明了 `extensions` 时，代理仍会拒绝恢复。初始化请求的 `params` 和响应的 `result` 内出现重复键也会拒绝恢复，避免空标记掩盖同名的带状态声明。详见[Codex 连接租约的恢复边界与验证记录](docs/changes/codex-connection-lease.md)。
+双方都声明同名扩展时，代理无法仅凭名称判断配置是否兼容、功能是否已启用，以及替换后端后如何恢复，所以保守拒绝恢复，诊断为 `unsupported_extension_recovery`。这不表示双方同名就一定产生了会话状态。`experimental`、`_meta` 和其他初始化字段仍遵循各自的恢复规则；初始化 `params` 或 `result` 内的重复键继续报告 `duplicate_key`，替换后端的完整初始化信息也必须通过一致性检查。具体例子、错误路径和协议依据见[未被对端声明支持的 extensions 恢复](docs/changes/unnegotiated-extensions-recovery.md)；[Codex 租约说明](docs/changes/codex-connection-lease.md)保留了原始故障及当时的实测记录。
 
 收到后端成功握手后，会在 stderr 记录初始化声明的恢复资格，包含 `requested_version`、`negotiated_version`、`recoverable`；拒绝时另有 `side`、`path`、`reason`、`actual_type`，不记录完整初始化报文或被拒绝的字段值。恢复资格仅说明初始化声明可重建，后续状态与候选后端仍需通过一致性检查。已知不可恢复状态会在启动替代后端前拒绝。
 

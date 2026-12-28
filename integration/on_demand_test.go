@@ -92,13 +92,22 @@ func TestRawOnDemandDormantWakeAndFreshBudget(t *testing.T) {
 // Codex falls back to legacy initialize on the same stdio connection. Let the
 // catalogue backend idle out before testing two independent tool wakes.
 func TestRawOnDemandCodexConnectionLease(t *testing.T) {
+	testRawOnDemandInitializationRecovery(t, codexLeaseInitializeParams)
+}
+
+func TestRawOnDemandUnnegotiatedExtensions(t *testing.T) {
+	testRawOnDemandInitializationRecovery(t, unnegotiatedExtensionsInitializeParams)
+}
+
+func testRawOnDemandInitializationRecovery(t *testing.T, initializeParams string) {
+	t.Helper()
 	f := newFixture(t)
 	p := onDemandPeer(t, f)
 	discovery := p.call("0", "server/discover", modernParams(`"fixtureErrorCode":-32601`))
 	if !bytes.Contains(discovery, []byte(`"code":-32601`)) {
 		t.Fatalf("expected unsupported discovery: %s", discovery)
 	}
-	if raw := p.call("1", "initialize", codexLeaseInitializeParams); !bytes.Contains(raw, []byte(`"raw-snapshot-fixture"`)) {
+	if raw := p.call("1", "initialize", initializeParams); !bytes.Contains(raw, []byte(`"raw-snapshot-fixture"`)) {
 		t.Fatalf("legacy fallback failed: %s", raw)
 	}
 	p.send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
@@ -113,7 +122,7 @@ func TestRawOnDemandCodexConnectionLease(t *testing.T) {
 	awaitOnDemandExit(t, f, boots[0].PID)
 	for _, id := range []string{"3", "4"} {
 		current := perCallSnapshot(t, p, id, false)
-		if !bytes.Contains(current.Initialize, []byte(codexLeaseInitializeParams)) {
+		if !bytes.Contains(current.Initialize, []byte(initializeParams)) {
 			t.Fatalf("initialization changed on wake: %s", current.Initialize)
 		}
 		awaitOnDemandExit(t, f, current.PID)

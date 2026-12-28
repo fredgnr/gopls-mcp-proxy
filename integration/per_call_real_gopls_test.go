@@ -43,6 +43,14 @@ func TestRealGoplsCodexConnectionLeaseRecovery(t *testing.T) {
 	testRealGoplsFileChanges(t, "per-call", codexLeaseInitializeParams)
 }
 
+func TestRealGoplsUnnegotiatedExtensionsRecovery(t *testing.T) {
+	for _, mode := range []string{"per-call", "on-change"} {
+		t.Run(mode, func(t *testing.T) {
+			testRealGoplsFileChanges(t, mode, unnegotiatedExtensionsInitializeParams)
+		})
+	}
+}
+
 func testRealGoplsFileChanges(t *testing.T, mode, initializeParams string) {
 	if os.Getenv("GOPLS_INTEGRATION") != "1" {
 		t.Skip("set GOPLS_INTEGRATION=1; dedicated interoperability CI must enable this test")

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -101,6 +102,23 @@ func TestRawCodexConnectionLeaseRecoveryAcrossRefreshModes(t *testing.T) {
 	testRawInitializationRecoveryAcrossRefreshModes(t, codexLeaseInitializeParams)
 }
 
+func TestRawUnnegotiatedExtensionsRecoveryAcrossRefreshModes(t *testing.T) {
+	for _, tc := range []struct{ name, params, serverExtensions string }{
+		{"client_only", unnegotiatedExtensionsInitializeParams, ""},
+		{"empty_server", unnegotiatedExtensionsInitializeParams, `{}`},
+		{"server_only", omittedExtensionsInitializeParams, `{"com.example/server-feature":{"revision":"3","limit":900719925474099312345}}`},
+		{"disjoint", unnegotiatedExtensionsInitializeParams, `{"com.example/server-feature":{"revision":"3"}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var args []string
+			if tc.serverExtensions != "" {
+				args = []string{"--server-extensions=" + tc.serverExtensions}
+			}
+			testRawInitializationRecoveryAcrossRefreshModes(t, tc.params, args...)
+		})
+	}
+}
+
 func TestRawEmptyExtensionsRecoveryAcrossRefreshModes(t *testing.T) {
 	if omittedExtensionsInitializeParams == emptyExtensionsInitializeParams {
 		t.Fatal("report control did not omit extensions; update the fixture transformation")
@@ -115,15 +133,29 @@ func TestRawEmptyExtensionsRecoveryAcrossRefreshModes(t *testing.T) {
 	}
 }
 
-func testRawInitializationRecoveryAcrossRefreshModes(t *testing.T, initializeParams string) {
+func testRawInitializationRecoveryAcrossRefreshModes(t *testing.T, initializeParams string, backendArgs ...string) {
 	t.Helper()
 	for _, mode := range []string{"per-call", "on-change"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newFixture(t)
-			p := f.proxyFlags(t, []string{"--refresh-mode", mode})
+			p := f.proxyFlags(t, []string{"--refresh-mode", mode}, backendArgs...)
 			initialized := p.call("100", "initialize", initializeParams)
 			if bytes.Contains(initialized, []byte(`"error"`)) || !bytes.Contains(initialized, []byte(`"protocolVersion":"2025-06-18"`)) {
 				t.Fatalf("fixture initialize: %s", initialized)
+			}
+			for _, arg := range backendArgs {
+				if expected, ok := strings.CutPrefix(arg, "--server-extensions="); ok {
+					var reply struct {
+						Result struct {
+							Capabilities struct {
+								Extensions json.RawMessage `json:"extensions"`
+							} `json:"capabilities"`
+						} `json:"result"`
+					}
+					if err := json.Unmarshal(initialized, &reply); err != nil || !rawJSONEqual(reply.Result.Capabilities.Extensions, []byte(expected)) {
+						t.Fatalf("server extensions were not preserved: %s", initialized)
+					}
+				}
 			}
 			p.send(`{"jsonrpc":"2.0","method":"notifications/initialized"}`)
 			initial := p.snapshot("0", false)
@@ -177,30 +209,51 @@ func testRawInitializationRecoveryAcrossRefreshModes(t *testing.T, initializePar
 func TestRawCodexAuthChangeRejectsStatefulDeclaration(t *testing.T) {
 	testRawRejectedInitialization(t,
 		`{"experimental":{"codex/auth-change":{"sessionToken":"RECOVERY_TOKEN_MUST_NOT_LEAK"}}}`,
+		"client",
 		`params.capabilities.experimental["codex/auth-change"].sessionToken`,
 		"nonempty_static_declaration", "string")
 }
 
-func TestRawExtensionsRejectsUnsupportedDeclaration(t *testing.T) {
+func TestRawExtensionsRejectsMalformedDeclaration(t *testing.T) {
 	for _, tc := range []struct{ name, capabilities, path, reason, actualType string }{
-		{"lease_with_state", `{"extensions":{"codex/connection-lease":{"leaseId":"RECOVERY_TOKEN_MUST_NOT_LEAK"}}}`, `params.capabilities.extensions["codex/connection-lease"].leaseId`, "nonempty_static_declaration", "string"},
-		{"lease_with_unknown", `{"extensions":{"codex/connection-lease":{},"future/extension":{}}}`, `params.capabilities.extensions["future/extension"]`, "nonempty_static_declaration", "object"},
-		{"unknown_marker", `{"extensions":{"future/extension":{}}}`, `params.capabilities.extensions["future/extension"]`, "nonempty_static_declaration", "object"},
-		{"stateful", `{"extensions":{"future/extension":{"token":"RECOVERY_TOKEN_MUST_NOT_LEAK"}}}`, `params.capabilities.extensions["future/extension"]`, "nonempty_static_declaration", "object"},
 		{"null", `{"extensions":null}`, "params.capabilities.extensions", "invalid_type", "null"},
+		{"array", `{"extensions":[]}`, "params.capabilities.extensions", "invalid_type", "array"},
+		{"null_settings", `{"extensions":{"com.example/feature":null}}`, `params.capabilities.extensions["com.example/feature"]`, "invalid_type", "null"},
+		{"array_settings", `{"extensions":{"com.example/feature":[]}}`, `params.capabilities.extensions["com.example/feature"]`, "invalid_type", "array"},
+		{"duplicate", `{"extensions":{"com.example/feature":{"token":"RECOVERY_TOKEN_MUST_NOT_LEAK"},"com.example/feature":{}}}`, "params", "duplicate_key", "object"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			testRawRejectedInitialization(t, tc.capabilities, tc.path, tc.reason, tc.actualType)
+			testRawRejectedInitialization(t, tc.capabilities, "client", tc.path, tc.reason, tc.actualType)
 		})
 	}
 }
 
-func testRawRejectedInitialization(t *testing.T, capabilities, path, reason, actualType string) {
+func TestRawExtensionsRejectsSharedDeclaration(t *testing.T) {
+	for _, tc := range []struct{ name, client, server string }{
+		{"empty", `{}`, `{}`},
+		{"configured", `{"revision":"2","token":"RECOVERY_TOKEN_MUST_NOT_LEAK"}`, `{"revision":"2"}`},
+		{"different_settings", `{"revision":"2"}`, `{"revision":"3","token":"RECOVERY_TOKEN_MUST_NOT_LEAK"}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			testRawRejectedInitialization(t,
+				`{"extensions":{"com.example/feature":`+tc.client+`,"com.example/client-only":{}}}`,
+				"server", `result.capabilities.extensions["com.example/feature"]`, "unsupported_extension_recovery", "object",
+				`--server-extensions={"com.example/feature":`+tc.server+`,"com.example/server-only":{}}`)
+		})
+	}
+}
+
+func TestRawExtensionsRejectsMalformedServerDeclaration(t *testing.T) {
+	testRawRejectedInitialization(t, `{}`, "server", `result.capabilities.extensions["com.example/feature"]`, "invalid_type", "string",
+		`--server-extensions={"com.example/feature":"RECOVERY_TOKEN_MUST_NOT_LEAK"}`)
+}
+
+func testRawRejectedInitialization(t *testing.T, capabilities, side, path, reason, actualType string, backendArgs ...string) {
 	t.Helper()
 	for _, mode := range []string{"per-call", "on-change"} {
 		t.Run(mode, func(t *testing.T) {
 			f := newFixture(t)
-			p := f.proxyFlags(t, []string{"--refresh-mode", mode})
+			p := f.proxyFlags(t, []string{"--refresh-mode", mode}, backendArgs...)
 			const secret = "RECOVERY_TOKEN_MUST_NOT_LEAK"
 			params := `{"protocolVersion":"2025-06-18","clientInfo":{"name":"future-client","version":"1"},"capabilities":` + capabilities + `}`
 			raw := p.call(`"initialize-stateful"`, "initialize", params)
@@ -224,6 +277,7 @@ func testRawRejectedInitialization(t *testing.T, capabilities, path, reason, act
 						BackendResponseReceived bool `json:"backendResponseReceived"`
 						AutomaticReplay         bool `json:"automaticReplay"`
 						Recovery                struct {
+							Side       string `json:"side"`
 							Path       string `json:"path"`
 							Reason     string `json:"reason"`
 							ActualType string `json:"actual_type"`
@@ -236,7 +290,7 @@ func testRawRejectedInitialization(t *testing.T, capabilities, path, reason, act
 			}
 			data := response.Error.Data
 			if len(response.Result) != 0 || !bytes.Contains([]byte(response.Error.Message), []byte("protocol_restart_required")) ||
-				data.Recovery.Path != path || data.Recovery.Reason != reason || data.Recovery.ActualType != actualType {
+				data.Recovery.Side != side || data.Recovery.Path != path || data.Recovery.Reason != reason || data.Recovery.ActualType != actualType {
 				t.Fatalf("missing precise initialization rejection: %s", raw)
 			}
 			dispatched := mode == "per-call" // Only the initialize reached the backend.
@@ -258,6 +312,26 @@ func testRawRejectedInitialization(t *testing.T, capabilities, path, reason, act
 			}
 			if bytes.Contains(raw, []byte(secret)) || bytes.Contains(logs, []byte(secret)) {
 				t.Fatal("initialization rejection leaked a capability value")
+			}
+			foundDiagnostic := false
+			for _, line := range bytes.Split(logs, []byte{'\n'}) {
+				var event struct {
+					Message     string `json:"msg"`
+					Recoverable *bool  `json:"recoverable"`
+					Side        string `json:"side"`
+					Path        string `json:"path"`
+					Reason      string `json:"reason"`
+					ActualType  string `json:"actual_type"`
+				}
+				if json.Unmarshal(line, &event) == nil && event.Message == "initialization recovery eligibility" {
+					if event.Recoverable == nil || *event.Recoverable || event.Side != side || event.Path != path || event.Reason != reason || event.ActualType != actualType {
+						t.Fatalf("incorrect initialization diagnostic: %s", line)
+					}
+					foundDiagnostic = true
+				}
+			}
+			if !foundDiagnostic {
+				t.Fatal("missing rejected initialization diagnostic")
 			}
 			boots := 0
 			for _, event := range f.events(t) {
